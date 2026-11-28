@@ -1,0 +1,43 @@
+name: Build Executáveis (Linux + Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependências de sistema Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 python3-gi gir1.2-webkit2-4.1
+      - name: Instalar dependências Python e compilar ELF
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --clean --noconfirm AfinadorAPS.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AfinadorAPS-Linux
+          path: dist/AfinadorAPS
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependências Python e compilar EXE
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --clean --noconfirm AfinadorAPS.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AfinadorAPS-Windows
+          path: dist/AfinadorAPS.exe
