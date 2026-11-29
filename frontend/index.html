@@ -3,25 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Afinador APS — Butterworth vs Chebyshev + FFT</title>
+  <title>Afinador APS — Butterworth vs Chebyshev</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Cabeçalho superior -->
+  
     <header class="topbar">
       <div class="topbar-left">
-        <select id="tuningPreset" class="pill-select" aria-label="Selecionar afinação">
-          <option value="standard">Standard (E A D G B E)</option>
-          <option value="drop_d">Drop D (D A D G B E)</option>
-          <option value="eb_standard">Meio Tom Abaixo (Eb)</option>
-        </select>
-
         <div class="source-switch" role="group" aria-label="Fonte de áudio">
           <button id="btnModeMic" class="seg-btn" data-mode="microphone">Microfone</button>
-          <button id="btnModeSim" class="seg-btn active" data-mode="simulator">Simulador APS</button>
+          <button id="btnModeSim" class="seg-btn active" data-mode="simulator">Simulador</button>
         </div>
-
         <select id="deviceSelect" class="pill-select device-select hidden" aria-label="Selecionar microfone"></select>
       </div>
 
@@ -31,11 +24,11 @@
       </div>
 
       <div class="topbar-right">
-        <div class="vu-wrap" title="Nível RMS do sinal de entrada">
-          <span class="vu-label">RMS</span>
+        <div class="vu-wrap" title="Nível do sinal de entrada (RMS)">
+          <span class="vu-label">NÍVEL</span>
           <div class="vu-track"><div class="vu-fill" id="vuFill"></div></div>
         </div>
-        <label class="auto-toggle" for="autoToggle">
+        <label class="auto-toggle" for="autoToggle" title="Detectar automaticamente qual corda está sendo tocada">
           <span class="auto-label">AUTO</span>
           <input type="checkbox" id="autoToggle" checked />
           <span class="toggle-track"><span class="toggle-thumb"></span></span>
@@ -43,15 +36,13 @@
       </div>
     </header>
 
-    <!-- Banner de status/aviso de microfone -->
     <div id="micBanner" class="mic-banner hidden"></div>
 
-    <!-- Conteúdo principal -->
     <main class="main-content">
-      <!-- ==================== ABA 1: AFINADOR ==================== -->
+   
       <section id="viewTuner" class="view active">
         <div class="tuner-stage">
-          <!-- Medidor superior estilo GuitarTuna -->
+          <!-- Medidor principal (agulha + avisos de afinação) -->
           <div class="meter-panel" id="meterPanel">
             <div class="meter-grid"></div>
             <div class="center-axis" id="centerAxis"></div>
@@ -81,9 +72,29 @@
 
             <span class="flat-mark">♭</span>
             <span class="sharp-mark">♯</span>
+            <span class="meter-caption" id="meterCaption">Agulha: Butterworth</span>
           </div>
 
-          <!-- Headstock interativo + 6 botões circulares -->
+          
+          <div class="string-header">
+            <div class="sh-block">
+              <span class="metric-label">Corda ativa</span>
+              <div class="string-big">
+                <span id="valNote">B3</span>
+                <small id="valStringNum">Corda 2</small>
+              </div>
+            </div>
+            <div class="sh-block">
+              <span class="metric-label">Frequência alvo</span>
+              <span class="sh-value" id="valTarget">246.94 Hz</span>
+            </div>
+            <div class="sh-block winner" id="winnerBox">
+              <span class="metric-label">Melhor filtro agora</span>
+              <span class="sh-value muted" id="winnerText">Aguardando sinal...</span>
+            </div>
+          </div>
+
+         
           <div class="headstock-zone">
             <div class="peg-column left-col" id="leftPegs"></div>
 
@@ -109,7 +120,7 @@
                   </linearGradient>
                 </defs>
 
-                <g class="tuner-pegs-left">
+                <g>
                   <rect x="24" y="64" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
                   <rect x="54" y="72" width="16" height="8" fill="#9da5b0" />
                   <rect x="28" y="130" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
@@ -117,8 +128,7 @@
                   <rect x="32" y="196" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
                   <rect x="62" y="204" width="16" height="8" fill="#9da5b0" />
                 </g>
-
-                <g class="tuner-pegs-right">
+                <g>
                   <rect x="204" y="64" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
                   <rect x="190" y="72" width="16" height="8" fill="#9da5b0" />
                   <rect x="200" y="130" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
@@ -157,74 +167,101 @@
             <div class="peg-column right-col" id="rightPegs"></div>
           </div>
 
-          <!-- Telemetria rápida -->
-          <div class="telemetry-bar">
-            <div class="metric-card">
-              <span class="metric-label">Corda Ativa</span>
-              <span class="metric-value accent" id="valNote">B3</span>
-              <span class="metric-sub" id="valStringNum">Corda 2</span>
+        
+          <div class="filter-meters">
+            <div class="fmeter" id="fm-butterworth" style="--fam: var(--cyan)">
+              <div class="fmeter-head">
+                <span class="fmeter-name">Butterworth</span>
+                <span class="fmeter-status" data-role="status">—</span>
+              </div>
+              <div class="fmeter-track">
+                <div class="fmeter-zone"></div>
+                <div class="fmeter-center"></div>
+                <div class="fmeter-needle" data-role="needle"></div>
+              </div>
+              <div class="fmeter-scale"><span>♭ −50</span><span>0</span><span>+50 ♯</span></div>
+              <div class="fmeter-values">
+                <div><span>f₀</span><strong data-role="freq">--</strong></div>
+                <div><span>Desvio</span><strong data-role="cents">--</strong></div>
+                <div><span>Erro</span><strong data-role="err">--</strong></div>
+                <div><span>FHR</span><strong data-role="fhr">--</strong></div>
+              </div>
             </div>
-            <div class="metric-card">
-              <span class="metric-label">Detectada</span>
-              <span class="metric-value" id="valDetected">-- Hz</span>
-              <span class="metric-sub" id="valTarget">Alvo: 246.94 Hz</span>
+
+            <div class="fmeter" id="fm-cheby1" style="--fam: var(--amber)">
+              <div class="fmeter-head">
+                <span class="fmeter-name">Chebyshev I</span>
+                <span class="fmeter-status" data-role="status">—</span>
+              </div>
+              <div class="fmeter-track">
+                <div class="fmeter-zone"></div>
+                <div class="fmeter-center"></div>
+                <div class="fmeter-needle" data-role="needle"></div>
+              </div>
+              <div class="fmeter-scale"><span>♭ −50</span><span>0</span><span>+50 ♯</span></div>
+              <div class="fmeter-values">
+                <div><span>f₀</span><strong data-role="freq">--</strong></div>
+                <div><span>Desvio</span><strong data-role="cents">--</strong></div>
+                <div><span>Erro</span><strong data-role="err">--</strong></div>
+                <div><span>FHR</span><strong data-role="fhr">--</strong></div>
+              </div>
             </div>
-            <div class="metric-card">
-              <span class="metric-label">Desvio</span>
-              <span class="metric-value" id="valDiff">-- Hz</span>
-              <span class="metric-sub" id="valCents">0.0 cents</span>
-            </div>
-            <div class="metric-card">
-              <span class="metric-label">Erro (%)</span>
-              <span class="metric-value" id="valError">0.000%</span>
-              <span class="metric-sub" id="valFilterShort">Butterworth LPF</span>
+
+            <div class="fmeter" id="fm-cheby2" style="--fam: var(--magenta)">
+              <div class="fmeter-head">
+                <span class="fmeter-name">Chebyshev II</span>
+                <span class="fmeter-status" data-role="status">—</span>
+              </div>
+              <div class="fmeter-track">
+                <div class="fmeter-zone"></div>
+                <div class="fmeter-center"></div>
+                <div class="fmeter-needle" data-role="needle"></div>
+              </div>
+              <div class="fmeter-scale"><span>♭ −50</span><span>0</span><span>+50 ♯</span></div>
+              <div class="fmeter-values">
+                <div><span>f₀</span><strong data-role="freq">--</strong></div>
+                <div><span>Desvio</span><strong data-role="cents">--</strong></div>
+                <div><span>Erro</span><strong data-role="err">--</strong></div>
+                <div><span>FHR</span><strong data-role="fhr">--</strong></div>
+              </div>
             </div>
           </div>
 
           <!-- Controle rápido do simulador -->
           <div class="sim-quickbar" id="simQuickbar">
-            <div class="sim-quick-title">Simulador APS ativo (teste sem microfone)</div>
+            <div class="sim-quick-title">Simulador ativo (corda sintética, sem microfone)</div>
             <div class="sim-quick-controls">
               <label>
                 Desafinação: <strong id="quickDetuneVal">-24 cents</strong>
                 <input type="range" id="quickDetune" min="-50" max="50" step="1" value="-24" />
               </label>
-              <button id="btnQuickTuneZero" class="mini-btn">Zerar (Afinada)</button>
-              <button id="btnQuickSweep" class="mini-btn">Varredura Auto</button>
-              <button id="btnPlayRef" class="mini-btn green">🔊 Ouvir Referência</button>
+              <button id="btnQuickTuneZero" class="mini-btn">Zerar</button>
+              <button id="btnQuickSweep" class="mini-btn">Varredura</button>
+              <button id="btnPlayRef" class="mini-btn green">🔊 Referência</button>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- ==================== ABA 2: LABORATÓRIO APS ==================== -->
-      <section id="viewLab" class="view">
-        <div class="lab-layout">
-          <aside class="lab-controls">
-            <h3>Pipeline de Filtragem IIR</h3>
+     
+      <section id="viewCompare" class="view">
+        <div class="compare-layout">
+          <!-- Controles -->
+          <aside class="side-controls">
+            <h3>Parâmetros dos filtros</h3>
 
             <div class="ctrl-group">
-              <label for="filterFamily">Família do Filtro IIR (Cap. 8)</label>
-              <select id="filterFamily">
-                <option value="butterworth" selected>Butterworth (Maximamente Plano)</option>
-                <option value="cheby1">Chebyshev Tipo I (Ripple Banda Passante)</option>
-                <option value="cheby2">Chebyshev Tipo II (Ripple Banda Rejeição)</option>
-              </select>
-            </div>
-
-            <div class="ctrl-group">
-              <label for="filterMode">Estratégia de Corte</label>
+              <label for="filterMode">Estratégia de corte</label>
               <select id="filterMode">
-                <option value="butterworth_dynamic">Dinâmico (Hasan 2022: 100/500 Hz)</option>
-                <option value="butterworth_bandpass">Passa-Faixa Adaptativo por Corda</option>
-                <option value="none">Sem Filtro (Sinal Bruto — A/B)</option>
+                <option value="butterworth_dynamic" selected>Passa-baixas (100 / 500 Hz)</option>
+                <option value="butterworth_bandpass">Passa-faixa por corda</option>
+                <option value="none">Sem filtro (sinal bruto)</option>
               </select>
             </div>
 
             <div class="ctrl-group">
-              <label for="butterOrder">Ordem do Filtro (N)</label>
+              <label for="butterOrder">Ordem N (igual para os 3)</label>
               <select id="butterOrder">
-                <option value="1">1ª ordem</option>
                 <option value="2">2ª ordem</option>
                 <option value="4" selected>4ª ordem</option>
                 <option value="6">6ª ordem</option>
@@ -241,274 +278,156 @@
               <input type="range" id="labRs" min="20" max="60" step="2" value="40" />
             </div>
 
-            <div class="ctrl-group">
-              <label for="windowType">Janela Espectral (Cap. 7)</label>
-              <select id="windowType">
-                <option value="hann" selected>Hann (Menor vazamento)</option>
-                <option value="hamming">Hamming</option>
-                <option value="blackman">Blackman</option>
-                <option value="rect">Retangular (Comparação)</option>
-              </select>
-            </div>
+            <details class="advanced">
+              <summary>Avançado</summary>
 
-            <div class="ctrl-group">
-              <label for="detectorMethod">Estimador de Fundamental (f₀)</label>
-              <select id="detectorMethod">
-                <option value="hps_fft" selected>HPS + FFT Parabólica</option>
-                <option value="fft_peak">Pico FFT Direto (Artigo)</option>
-              </select>
-            </div>
+              <div class="ctrl-group">
+                <label for="windowType">Janela espectral</label>
+                <select id="windowType">
+                  <option value="hann" selected>Hann</option>
+                  <option value="hamming">Hamming</option>
+                  <option value="blackman">Blackman</option>
+                  <option value="rect">Retangular</option>
+                </select>
+              </div>
 
-            <div class="ctrl-group">
-              <label for="toleranceMode">Critério de Afinação</label>
-              <select id="toleranceMode">
-                <option value="hz_1_5" selected>±1.5 Hz (Hasan &amp; Islam 2022)</option>
-                <option value="cents_5">±5 cents (Alta Precisão)</option>
-              </select>
-            </div>
+              <div class="ctrl-group">
+                <label for="detectorMethod">Estimador de f₀</label>
+                <select id="detectorMethod">
+                  <option value="hps_fft" selected>HPS + FFT parabólica</option>
+                  <option value="fft_peak">Pico FFT direto</option>
+                </select>
+              </div>
 
-            <label class="checkbox-row">
-              <input type="checkbox" id="notch60" />
-              <span>Filtro Notch 60 Hz (Rede elétrica)</span>
-            </label>
+              <div class="ctrl-group">
+                <label for="toleranceMode">Critério de "afinada"</label>
+                <select id="toleranceMode">
+                  <option value="hz_1_5" selected>±1.5 Hz</option>
+                  <option value="cents_5">±5 cents</option>
+                </select>
+              </div>
 
-            <div class="filter-pill" id="labFilterPill">Butterworth LPF 4ª ordem</div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="notch60" />
+                <span>Notch 60 Hz (rede elétrica)</span>
+              </label>
 
-            <hr class="divider" />
-
-            <h3>Gerador Sintético de Corda</h3>
-            <div class="ctrl-group">
-              <label>Desafinação: <strong id="labDetuneVal">-24 cents</strong></label>
-              <input type="range" id="labDetune" min="-50" max="50" step="1" value="-24" />
-            </div>
-            <div class="ctrl-group">
-              <label>Harmônicos (2f₀, 3f₀): <strong id="labHarmVal">1.25×</strong></label>
-              <input type="range" id="labHarm" min="0" max="2.5" step="0.05" value="1.25" />
-            </div>
-            <div class="ctrl-group">
-              <label>Ruído Espúrio 740.2 Hz (Fig. 2): <strong id="labSpurVal">0.55</strong></label>
-              <input type="range" id="labSpur" min="0" max="1.2" step="0.05" value="0.55" />
-            </div>
-            <div class="ctrl-group">
-              <label>Ruído Branco Gaussiano: <strong id="labNoiseVal">0.035</strong></label>
-              <input type="range" id="labNoise" min="0" max="0.25" step="0.005" value="0.035" />
-            </div>
-            <div class="ctrl-group">
-              <label>Zumbido 60 Hz: <strong id="labHumVal">0.00</strong></label>
-              <input type="range" id="labHum" min="0" max="0.5" step="0.02" value="0" />
-            </div>
+              <h4>Sinal do simulador</h4>
+              <div class="ctrl-group">
+                <label>Desafinação: <strong id="labDetuneVal">-24 cents</strong></label>
+                <input type="range" id="labDetune" min="-50" max="50" step="1" value="-24" />
+              </div>
+              <div class="ctrl-group">
+                <label>Harmônicos: <strong id="labHarmVal">1.25×</strong></label>
+                <input type="range" id="labHarm" min="0" max="2.5" step="0.05" value="1.25" />
+              </div>
+              <div class="ctrl-group">
+                <label>Ruído espúrio 740 Hz: <strong id="labSpurVal">0.55</strong></label>
+                <input type="range" id="labSpur" min="0" max="1.2" step="0.05" value="0.55" />
+              </div>
+              <div class="ctrl-group">
+                <label>Ruído branco: <strong id="labNoiseVal">0.035</strong></label>
+                <input type="range" id="labNoise" min="0" max="0.25" step="0.005" value="0.035" />
+              </div>
+              <div class="ctrl-group">
+                <label>Zumbido 60 Hz: <strong id="labHumVal">0.00</strong></label>
+                <input type="range" id="labHum" min="0" max="0.5" step="0.02" value="0" />
+              </div>
+            </details>
           </aside>
 
-          <div class="lab-charts">
+         
+          <div class="compare-main">
             <div class="chart-card">
               <div class="chart-header">
-                <span>1. Domínio do Tempo — x[n] Bruto vs. y[n] Filtrado</span>
-                <span class="legend">
-                  <i class="dot raw"></i>Bruto
-                  <i class="dot filt"></i>Filtrado
-                </span>
+                <span>Métricas ao vivo (mesmo bloco de áudio nos 3 filtros)</span>
               </div>
-              <canvas id="canvasWave" width="760" height="175"></canvas>
+              <table class="cmp-table">
+                <thead>
+                  <tr>
+                    <th>Filtro</th>
+                    <th>f₀ detectada</th>
+                    <th>Erro (%)</th>
+                    <th>Desvio (cents)</th>
+                    <th>FHR (dB)</th>
+                    <th>Tempo</th>
+                    <th>Resultado</th>
+                  </tr>
+                </thead>
+                <tbody id="liveCompareBody">
+                  <tr><td colspan="7" class="muted-cell">Aguardando sinal...</td></tr>
+                </tbody>
+              </table>
             </div>
 
-            <div class="chart-card">
+            <div class="compare-charts-grid">
+              <div class="chart-card">
+                <div class="chart-header">
+                  <span>Resposta em frequência |H(f)| (dB)</span>
+                  <span class="legend">
+                    <i class="dot resp"></i>Butterworth
+                    <i class="dot peak"></i>Cheby I
+                    <i class="dot mag"></i>Cheby II
+                  </span>
+                </div>
+                <canvas id="canvasCmpResp" width="540" height="230"></canvas>
+              </div>
+
+              <div class="chart-card">
+                <div class="chart-header">
+                  <span>Espectro FFT antes e depois dos filtros</span>
+                  <span class="legend">
+                    <i class="dot raw"></i>Sem filtro
+                    <i class="dot resp"></i>Butt
+                    <i class="dot peak"></i>Cheby I
+                    <i class="dot mag"></i>Cheby II
+                  </span>
+                </div>
+                <canvas id="canvasCmpSpec" width="540" height="230"></canvas>
+              </div>
+            </div>
+
+            <div class="chart-card" id="benchmarkCard">
               <div class="chart-header">
-                <span>2. Espectro de Magnitude FFT — |X(f)| Bruto vs. |Y(f)| Filtrado (0–1000 Hz)</span>
-                <span class="legend">
-                  <i class="dot raw"></i>Antes do Filtro
-                  <i class="dot filt"></i>Após Filtro IIR
-                  <i class="dot peak"></i>f₀ Detectada
-                </span>
+                <span id="benchmarkTitle">Teste nas 6 cordas (sinal sintético com ruído e harmônicos iguais para os 3)</span>
+                <div class="compare-actions">
+                  <button id="btnRunBenchmark" class="mini-btn green">▶ Rodar teste</button>
+                  <button id="btnExportCsv" class="mini-btn" disabled>⬇ Exportar CSV</button>
+                </div>
               </div>
-              <canvas id="canvasSpectrum" width="760" height="205"></canvas>
-            </div>
-
-            <div class="chart-card">
-              <div class="chart-header">
-                <span>3. Resposta em Frequência do Filtro Ativo — 20·log₁₀|H(eʲω)| (dB)</span>
-                <span class="legend">
-                  <i class="dot resp"></i>|H(f)| em dB
-                  <i class="dot cut"></i>Corte (−3 dB)
-                </span>
-              </div>
-              <canvas id="canvasResponse" width="760" height="165"></canvas>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== ABA 3: COMPARAÇÃO BUTTERWORTH vs CHEBYSHEV ==================== -->
-      <section id="viewCompare" class="view">
-        <div class="compare-wrap">
-          <div class="compare-toolbar">
-            <div>
-              <h2>Comparação em Tempo Real: Butterworth vs. Chebyshev (I e II)</h2>
-              <p class="compare-sub">
-                O mesmo sinal de entrada (microfone ao vivo ou simulador) é processado simultaneamente pelos três filtros IIR na mesma ordem N.
-              </p>
-            </div>
-            <div class="compare-actions">
-              <button id="btnRunBenchmark" class="mini-btn green">▶ Rodar Benchmark (6 Cordas)</button>
-              <button id="btnExportCsv" class="mini-btn" disabled>⬇ Exportar CSV (APS)</button>
+              <div class="conclusion hidden" id="benchmarkConclusion"></div>
+              <table class="cmp-table">
+                <thead>
+                  <tr>
+                    <th>Corda</th>
+                    <th>f ref (Hz)</th>
+                    <th class="tag-butt">Butt f₀ (erro)</th>
+                    <th class="tag-butt">Butt FHR</th>
+                    <th class="tag-cheby1">Cheby I f₀ (erro)</th>
+                    <th class="tag-cheby1">Cheby I FHR</th>
+                    <th class="tag-cheby2">Cheby II f₀ (erro)</th>
+                    <th class="tag-cheby2">Cheby II FHR</th>
+                  </tr>
+                </thead>
+                <tbody id="benchmarkBody">
+                  <tr><td colspan="8" class="muted-cell">Clique em "▶ Rodar teste" para comparar os 3 filtros nas 6 cordas.</td></tr>
+                </tbody>
+              </table>
             </div>
           </div>
-
-          <!-- Tabela comparativa ao vivo -->
-          <div class="chart-card">
-            <div class="chart-header">
-              <span>Métricas ao Vivo sobre o Bloco Atual x[n]</span>
-              <span class="legend">
-                <i class="dot resp"></i>Butterworth
-                <i class="dot peak"></i>Chebyshev I
-                <i class="dot mag"></i>Chebyshev II
-              </span>
-            </div>
-            <table class="cmp-table">
-              <thead>
-                <tr>
-                  <th>Filtro IIR</th>
-                  <th>f₀ Detectada (Hz)</th>
-                  <th>Erro (%)</th>
-                  <th>Desvio (cents)</th>
-                  <th>Rejeição Harmônica (FHR dB)</th>
-                  <th>Tempo (ms)</th>
-                  <th>Decisão</th>
-                </tr>
-              </thead>
-              <tbody id="liveCompareBody">
-                <tr><td colspan="7" class="muted-cell">Aguardando dados do fluxo APS...</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <!-- Gráficos sobrepostos -->
-          <div class="compare-charts-grid">
-            <div class="chart-card">
-              <div class="chart-header">
-                <span>Resposta em Frequência Comparada — |H(f)| (dB)</span>
-                <span class="legend">
-                  <i class="dot resp"></i>Butterworth
-                  <i class="dot peak"></i>Chebyshev I
-                  <i class="dot mag"></i>Chebyshev II
-                </span>
-              </div>
-              <canvas id="canvasCmpResp" width="540" height="220"></canvas>
-            </div>
-
-            <div class="chart-card">
-              <div class="chart-header">
-                <span>Espectro FFT Filtrado Comparado — |Y(f)| (0–1000 Hz)</span>
-                <span class="legend">
-                  <i class="dot resp"></i>Butterworth
-                  <i class="dot peak"></i>Chebyshev I
-                  <i class="dot mag"></i>Chebyshev II
-                </span>
-              </div>
-              <canvas id="canvasCmpSpec" width="540" height="220"></canvas>
-            </div>
-          </div>
-
-          <!-- Resultados do Benchmark nas 6 cordas -->
-          <div class="chart-card" id="benchmarkCard">
-            <div class="chart-header">
-              <span id="benchmarkTitle">Benchmark Comparativo nas 6 Cordas (clique em "Rodar Benchmark")</span>
-              <span class="legend" id="benchmarkSummary"></span>
-            </div>
-            <table class="cmp-table">
-              <thead>
-                <tr>
-                  <th>Corda</th>
-                  <th>f_ref (Hz)</th>
-                  <th>Butterworth f₀ / Erro</th>
-                  <th>Butterworth FHR</th>
-                  <th>Chebyshev I f₀ / Erro</th>
-                  <th>Chebyshev I FHR</th>
-                  <th>Chebyshev II f₀ / Erro</th>
-                  <th>Chebyshev II FHR</th>
-                </tr>
-              </thead>
-              <tbody id="benchmarkBody">
-                <tr><td colspan="8" class="muted-cell">Clique em "▶ Rodar Benchmark (6 Cordas)" para comparar Butterworth, Chebyshev I e Chebyshev II sob ruído e harmônicos idênticos.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== ABA 4: BASE TEÓRICA APS ==================== -->
-      <section id="viewTheory" class="view">
-        <div class="theory-grid">
-          <article class="theory-card">
-            <h3>1. Butterworth vs. Chebyshev na Afinação por FFT</h3>
-            <ul>
-              <li><strong>Butterworth:</strong> resposta maximamente plana na banda passante (zero <em>ripple</em>) e queda monotônica de <code>−20N dB/década</code>. Preserva perfeitamente a amplitude relativa da fundamental, mas exige ordem maior para corte abrupto.</li>
-              <li><strong>Chebyshev Tipo I:</strong> permite <em>ripple</em> controlado <code>Rp (dB)</code> na banda passante em troca de uma <strong>faixa de transição significativamente mais íngreme</strong> na mesma ordem <code>N</code> — atenuando com mais força harmônicos próximos (como 2f₀ em E2).</li>
-              <li><strong>Chebyshev Tipo II:</strong> mantém a banda passante plana e introduz zeros de transmissão (<em>equiripple</em> <code>Rs dB</code>) na faixa de rejeição, suprimindo frequências espúrias específicas.</li>
-            </ul>
-          </article>
-
-          <article class="theory-card">
-            <h3>2. Filtragem Dinâmica por Corda (Hasan &amp; Islam, 2022)</h3>
-            <p>
-              Todos os filtros IIR são projetados no domínio digital via <strong>transformação bilinear</strong>
-              (Ingle &amp; Proakis, Cap. 8) em Seções de Segunda Ordem (SOS) com fase zero (<code>sosfiltfilt</code>):
-            </p>
-            <ul>
-              <li><strong>Cordas 1 a 5 (E4 a A2):</strong> corte em <code>fc = 500 Hz</code>, eliminando picos espúrios de alta frequência (ex.: <code>740.2 Hz</code>).</li>
-              <li><strong>Corda 6 (E2 = 82.41 Hz):</strong> corte dedicado de 4ª ordem em <code>fc = 100 Hz</code> para isolar a fundamental dos harmônicos (164.8 Hz, 247.2 Hz).</li>
-            </ul>
-          </article>
-
-          <article class="theory-card">
-            <h3>3. Frequências Padrão (Afinação Standard)</h3>
-            <table class="freq-table">
-              <thead>
-                <tr><th>Corda</th><th>Nota</th><th>Frequência Padrão (Hz)</th><th>Corte Dinâmico</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>6ª (Grave)</td><td>E2</td><td>82.41 Hz</td><td>LPF 4ª ord • 100 Hz</td></tr>
-                <tr><td>5ª</td><td>A2</td><td>110.00 Hz</td><td>LPF • 500 Hz</td></tr>
-                <tr><td>4ª</td><td>D3</td><td>146.83 Hz</td><td>LPF • 500 Hz</td></tr>
-                <tr><td>3ª</td><td>G3</td><td>196.00 Hz</td><td>LPF • 500 Hz</td></tr>
-                <tr><td>2ª</td><td>B3</td><td>246.94 Hz</td><td>LPF • 500 Hz</td></tr>
-                <tr><td>1ª (Aguda)</td><td>E4</td><td>329.63 Hz</td><td>LPF • 500 Hz</td></tr>
-              </tbody>
-            </table>
-          </article>
-
-          <article class="theory-card">
-            <h3>4. Métricas Avaliadas na Comparação</h3>
-            <div class="formula-box">
-              Erro (%) = |f<sub>det</sub> − f<sub>ref</sub>| / f<sub>ref</sub> × 100%<br />
-              Δcents = 1200 · log₂(f<sub>det</sub> / f<sub>ref</sub>)<br />
-              FHR (dB) = 10 · log₁₀(P<sub>fundamental</sub> / P<sub>harmônicos</sub>)
-            </div>
-            <p style="margin-top:10px;">
-              Quanto maior o <strong>FHR (dB)</strong>, mais eficiente foi o filtro em isolar a frequência
-              fundamental <em>f₀</em> frente aos harmônicos e ruídos acima de <code>1.5·f₀</code>.
-            </p>
-          </article>
         </div>
       </section>
     </main>
 
-    <!-- Navegação inferior -->
+  
     <nav class="bottom-nav" aria-label="Navegação principal">
       <button class="nav-btn active" data-view="viewTuner">
         <span class="nav-icon">◎</span>
         <span>Afinador</span>
       </button>
-      <button class="nav-btn" data-view="viewLab">
-        <span class="nav-icon">∿</span>
-        <span>Laboratório APS</span>
-      </button>
       <button class="nav-btn" data-view="viewCompare">
         <span class="nav-icon">⚖</span>
-        <span>Butt vs Cheby</span>
-      </button>
-      <button class="nav-btn" data-view="viewTheory">
-        <span class="nav-icon">∑</span>
-        <span>Base Teórica</span>
+        <span>Comparação dos filtros</span>
       </button>
     </nav>
   </div>
