@@ -260,6 +260,14 @@
             </div>
 
             <div class="ctrl-group">
+              <label for="cutoffMode">Definição do corte</label>
+              <select id="cutoffMode" title="Corte em −3 dB: os três filtros atenuam 3 dB na mesma frequência, para comparar os filtros nas mesmas condições. Corte nominal: usa o Wn do SciPy, que tem significado diferente em cada família (Butterworth: −3 dB; Chebyshev I: fim do ripple; Chebyshev II: início da rejeição).">
+                <option value="equivalent_3db" selected>Corte em −3 dB</option>
+                <option value="nominal_scipy">Corte nominal (SciPy)</option>
+              </select>
+            </div>
+
+            <div class="ctrl-group">
               <label for="butterOrder">Ordem N (igual para os 3)</label>
               <select id="butterOrder">
                 <option value="2">2ª ordem</option>
