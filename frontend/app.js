@@ -54,6 +54,7 @@
     btnPlayRef: $("btnPlayRef"),
     // Controles da aba Comparação
     filterMode: $("filterMode"),
+    cutoffMode: $("cutoffMode"),
     butterOrder: $("butterOrder"),
     labRp: $("labRp"),
     labRpVal: $("labRpVal"),
@@ -501,8 +502,9 @@
   function renderBenchmark(bm) {
     lastBenchmark = bm;
     el.btnExportCsv.disabled = false;
+    const cutoffLabel = bm.cutoff_mode === "nominal_scipy" ? "Corte nominal (SciPy)" : "Corte em −3 dB";
     el.benchmarkTitle.textContent =
-      `Teste nas 6 cordas (N=${bm.order}, Rp=${bm.cheby_rp_db} dB, Rs=${bm.cheby_rs_db} dB, janela ${bm.window_type})`;
+      `Teste nas 6 cordas (${cutoffLabel}, N=${bm.order}, Rp=${bm.cheby_rp_db} dB, Rs=${bm.cheby_rs_db} dB, janela ${bm.window_type})`;
 
 
     const s = bm.summary;
@@ -546,12 +548,14 @@
       "Butt_f0_Hz", "Butt_Erro_pct", "Butt_FHR_dB",
       "Cheby1_f0_Hz", "Cheby1_Erro_pct", "Cheby1_FHR_dB",
       "Cheby2_f0_Hz", "Cheby2_Erro_pct", "Cheby2_FHR_dB",
+      "cutoff_mode",
     ].join(",");
     const lines = lastBenchmark.rows.map((r) => [
       r.string_number, r.note, r.target_freq,
       r.butterworth.detected_freq, r.butterworth.percent_error, r.butterworth.fhr_db,
       r.cheby1.detected_freq, r.cheby1.percent_error, r.cheby1.fhr_db,
       r.cheby2.detected_freq, r.cheby2.percent_error, r.cheby2.fhr_db,
+      lastBenchmark.cutoff_mode,
     ].join(","));
     const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -630,6 +634,9 @@
    
     el.filterMode.addEventListener("change", () =>
       postJSON("/api/config", { filter_mode: el.filterMode.value })
+    );
+    el.cutoffMode.addEventListener("change", () =>
+      postJSON("/api/config", { cutoff_mode: el.cutoffMode.value })
     );
     el.butterOrder.addEventListener("change", () =>
       postJSON("/api/config", { butterworth_order: Number(el.butterOrder.value) })

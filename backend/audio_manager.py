@@ -293,6 +293,10 @@ class AudioManager:
                     cfg.filter_family = fam
             if "filter_mode" in payload:
                 cfg.filter_mode = str(payload["filter_mode"])
+            if "cutoff_mode" in payload:
+                cutoff_mode = str(payload["cutoff_mode"])
+                if cutoff_mode in ("equivalent_3db", "nominal_scipy"):
+                    cfg.cutoff_mode = cutoff_mode
             if "butterworth_order" in payload:
                 cfg.butterworth_order = max(1, min(8, int(payload["butterworth_order"])))
             if "cheby_rp_db" in payload:
@@ -353,6 +357,7 @@ class AudioManager:
                 "target_string": cfg.target_string,
                 "filter_family": cfg.filter_family,
                 "filter_mode": cfg.filter_mode,
+                "cutoff_mode": cfg.cutoff_mode,
                 "butterworth_order": cfg.butterworth_order,
                 "cheby_rp_db": cfg.cheby_rp_db,
                 "cheby_rs_db": cfg.cheby_rs_db,

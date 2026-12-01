@@ -77,6 +77,7 @@ class DSPConfig:
     target_string: int = 2  # 1..6 (padrão B3 = corda 2)
     filter_family: str = "butterworth"  # butterworth | cheby1 | cheby2
     filter_mode: str = "butterworth_dynamic"  # butterworth_dynamic | butterworth_bandpass | none
+    cutoff_mode: str = "equivalent_3db"
     butterworth_order: int = 4  # 1, 2, 4, 6
     cheby_rp_db: float = 1.0  # Ripple na banda passante para Chebyshev Tipo I (dB)
     cheby_rs_db: float = 40.0  # Atenuação na banda de rejeição para Chebyshev Tipo II (dB)
@@ -124,6 +125,43 @@ class GuitarDSPEngine:
             return signal.cheby2(order, rs, wn, btype=btype, output="sos")
         return signal.butter(order, wn, btype=btype, output="sos")
 
+    def _equivalent_wn(
+        self,
+        family: str,
+        order: int,
+        wn_3db,
+        btype: str,
+    ):
+        if family == "cheby1":
+            rp = max(0.05, min(6.0, float(self.config.cheby_rp_db)))
+            inv_eps = 1.0 / math.sqrt(10.0 ** (rp / 10.0) - 1.0)
+            if inv_eps >= 1.0:
+                scale = 1.0 / math.cosh(math.acosh(inv_eps) / order)
+            else:
+                scale = 1.0 / math.cos(math.acos(inv_eps) / order)
+        elif family == "cheby2":
+            rs = max(15.0, min(80.0, float(self.config.cheby_rs_db)))
+            inv_eps = math.sqrt(10.0 ** (rs / 10.0) - 1.0)
+            scale = math.cosh(math.acosh(inv_eps) / order)
+        else:
+            return wn_3db
+
+        def warp(w: float) -> float:
+            return math.tan(0.5 * math.pi * w)
+
+        def unwarp(w: float) -> float:
+            return 2.0 * math.atan(w) / math.pi
+
+        if btype == "bandpass":
+            low, high = (warp(float(w)) for w in wn_3db)
+            center_sq = low * high
+            bandwidth = (high - low) * scale
+            high_eq = 0.5 * (bandwidth + math.sqrt(bandwidth ** 2 + 4.0 * center_sq))
+            return [unwarp(center_sq / high_eq), unwarp(high_eq)]
+        if btype == "highpass":
+            return unwarp(warp(wn_3db) / scale)
+        return unwarp(warp(wn_3db) * scale)
+
     @staticmethod
     def _family_display_name(family: str) -> str:
         if family == "cheby1":
@@ -145,6 +183,7 @@ class GuitarDSPEngine:
         """
         nyq = 0.5 * fs
         mode = self.config.filter_mode
+        equivalent = self.config.cutoff_mode == "equivalent_3db"
         family = family_override or self.config.filter_family
         family_name = self._family_display_name(family)
         order = max(1, min(8, int(self.config.butterworth_order)))
@@ -158,6 +197,7 @@ class GuitarDSPEngine:
                 "type": "none",
                 "order": 0,
                 "cutoffs_hz": [],
+                "cutoff_mode": self.config.cutoff_mode,
                 "notch_60hz": False,
                 "rp_db": self.config.cheby_rp_db,
                 "rs_db": self.config.cheby_rs_db,
@@ -183,9 +223,12 @@ class GuitarDSPEngine:
             if is_low_e2:
                 eff_order = max(4, order)
                 fc = 100.0
-                # Em Chebyshev II, wn define o início da faixa de rejeição; ajustamos
-                # levemente acima da banda passante (1.35*fc) para manter 82.41 Hz intacto.
-                wn = (fc * 1.35) / nyq if family == "cheby2" else fc / nyq
+                if equivalent:
+                    wn = self._equivalent_wn(family, eff_order, fc / nyq, "lowpass")
+                else:
+                    # Em Chebyshev II, wn define o início da faixa de rejeição; o ajuste de 1.35*fc
+                    # não preserva 82.41 Hz: ~19 dB de atenuação após sosfiltfilt (N=4, Rs=40 dB).
+                    wn = (fc * 1.35) / nyq if family == "cheby2" else fc / nyq
                 sos_lp = self._design_iir_section(family, eff_order, wn, "lowpass")
                 sos_blocks.append(sos_lp)
                 meta_cutoffs = [hp_fc, fc]
@@ -195,7 +238,10 @@ class GuitarDSPEngine:
                 eff_order_out = eff_order
             else:
                 fc = 500.0
-                wn = (fc * 1.15) / nyq if family == "cheby2" else fc / nyq
+                if equivalent:
+                    wn = self._equivalent_wn(family, order, fc / nyq, "lowpass")
+                else:
+                    wn = (fc * 1.15) / nyq if family == "cheby2" else fc / nyq
                 sos_lp = self._design_iir_section(family, order, wn, "lowpass")
                 sos_blocks.append(sos_lp)
                 meta_cutoffs = [hp_fc, fc]
@@ -210,7 +256,9 @@ class GuitarDSPEngine:
                 high = min(nyq * 0.9, f_ref * 1.38)
             else:
                 low, high = 65.0, 480.0
-            if family == "cheby2":
+            if equivalent:
+                wn_bp = self._equivalent_wn(family, order, [low / nyq, high / nyq], "bandpass")
+            elif family == "cheby2":
                 wn_bp = [max(40.0, low * 0.85) / nyq, min(nyq * 0.92, high * 1.15) / nyq]
             else:
                 wn_bp = [low / nyq, high / nyq]
@@ -240,6 +288,7 @@ class GuitarDSPEngine:
             "type": mode,
             "order": eff_order_out,
             "cutoffs_hz": meta_cutoffs,
+            "cutoff_mode": self.config.cutoff_mode,
             "notch_60hz": self.config.notch_60hz,
             "rp_db": self.config.cheby_rp_db,
             "rs_db": self.config.cheby_rs_db,
@@ -476,6 +525,7 @@ class GuitarDSPEngine:
 
         return {
             "rms": round(rms, 5),
+            "cutoff_mode": self.config.cutoff_mode,
             "resp_freqs": resp_freqs,
             "spec_freqs": spec_freqs,
             "families": results,
@@ -552,6 +602,7 @@ class GuitarDSPEngine:
 
         return {
             "order": self.config.butterworth_order,
+            "cutoff_mode": self.config.cutoff_mode,
             "cheby_rp_db": self.config.cheby_rp_db,
             "cheby_rs_db": self.config.cheby_rs_db,
             "window_type": self.config.window_type,

@@ -19,6 +19,7 @@ Além do afinador cromático/por corda no estilo *GuitarTuna*, o aplicativo incl
   - Gráficos em tempo real no Canvas 2D: sinal no domínio do tempo (`x[n]` bruto vs. `y[n]` filtrado), espectro FFT (`|X(f)|` vs. `|Y(f)|` em `0–1000 Hz`) e resposta em frequência do filtro (`20·log₁₀|H(e^{jω})|` em dB).
   - Controles ao vivo de família de filtro, estratégia de corte, ordem (`1ª`, `2ª`, `4ª`, `6ª`), parâmetros `Rp` (Chebyshev I) e `Rs` (Chebyshev II), filtro **Notch 60 Hz**, janela espectral, estimador de fundamental (`HPS + FFT Parabólica` ou `Pico FFT Direto`) e critério de tolerância (`±1.5 Hz` ou `±5 cents`).
   - **Gerador Sintético de Corda** integrado para testes sem microfone (com controle de desafinação em cents, reforço de harmônicos, ruído branco gaussiano, zumbido de 60 Hz, componente espúria em `740.2 Hz` e varredura automática).
+- **Definição do corte selecionável** (`Corte em −3 dB` ou `Corte nominal (SciPy)`), para que a comparação entre famílias use o mesmo ponto de corte (veja [Definição do corte](#definição-do-corte)).
 - **Comparação Butterworth vs. Chebyshev (Aba `Butt vs Cheby`)**:
   - Processa o **mesmo bloco de entrada `x[n]`** simultaneamente pelos três filtros IIR na mesma ordem `N`, exibindo frequência detectada, erro percentual, desvio em cents, **Rejeição Harmônica (`FHR dB`)** e tempo de execução em ms.
   - Benchmark automatizado nas 6 cordas com exportação dos resultados para **CSV**.
@@ -42,6 +43,23 @@ O motor DSP ([`backend/dsp_engine.py`](backend/dsp_engine.py)) combina conceitos
    - **Comparação de Famílias**: `Butterworth` (maximamente plano), `Chebyshev Tipo I` (ripple configurável `Rp` na banda passante, transição mais íngreme) e `Chebyshev Tipo II` (banda passante plana com zeros de transmissão e atenuação `Rs` na rejeição).
 2. **Janelamento Espectral**: `Hann` (padrão), `Hamming`, `Blackman` e `Retangular`.
 3. **Estimação de `f₀`**: FFT real (`rfft`) com *zero-padding* `4×`, **Harmonic Product Spectrum (HPS)** de 3 ordens (`hps_fft`) e **interpolação parabólica em escala logarítmica (dB)** para resolução sub-bin.
+
+### Definição do corte
+
+No SciPy, o parâmetro `Wn` tem um significado diferente em cada família:
+
+| Família | Significado de `Wn` | Ganho em `Wn` |
+| :--- | :--- | :--- |
+| Butterworth | Ponto de meia potência | `-3 dB` |
+| Chebyshev I | Fim da banda passante | `-Rp` |
+| Chebyshev II | Início da banda de rejeição | `-Rs` |
+
+O seletor **Definição do corte** (parâmetro `cutoff_mode`) oferece dois modos:
+
+- **Corte em −3 dB** (`equivalent_3db`, padrão): calcula o `Wn` de cada família para que o ganho seja `-3 dB` na frequência pedida. As diferenças observadas vêm da forma da resposta, e não de cortes diferentes. É o modo indicado para comparar os filtros.
+- **Corte nominal (SciPy)** (`nominal_scipy`): mantém o projeto original, útil para mostrar o efeito das convenções do SciPy. O Chebyshev II usa ainda os fatores `1.15` (500 Hz), `1.35` (100 Hz) e `0.85`/`1.15` (bordas do passa-faixa). Com `N = 4`, `Rp = 1 dB` e `Rs = 40 dB`, o corte "de 500 Hz" fica em cerca de `500`, `526` e `286 Hz` para Butterworth, Chebyshev I e Chebyshev II.
+
+O valor de `-3 dB` refere-se a **uma passada** do filtro, que é também a resposta exibida no gráfico `|H(f)|`. O `sosfiltfilt` aplica o filtro duas vezes (ida e volta), então a atenuação efetiva é o dobro em dB: `-6 dB` no ponto de corte, igual para as três famílias no modo **Corte em −3 dB**.
 
 ---
 
@@ -109,6 +127,8 @@ python main.py --port 8765  # Define a porta local preferencial (padrão: 8765)
 Os testes em [`tests/test_dsp_engine.py`](tests/test_dsp_engine.py) validam:
 - Erro `< 0.2%` nas 6 cordas padrão para Butterworth, Chebyshev I e Chebyshev II.
 - Aplicação do corte dedicado de `100 Hz` (ordem >= 4) na corda 6 (`E2`).
+- Corte de `-3 dB` a menos de `1%` do alvo no modo `equivalent_3db`, para cada família, ordem e tipo de filtro.
+- Preservação do projeto original no modo `nominal_scipy`.
 - Endpoints `/api/config`, `/api/benchmark` e fallback WebAudio em `48 kHz` via `/api/analyze_pcm`.
 
 Para executar os testes (requer `httpx` instalado para o `fastapi.testclient.TestClient`):
