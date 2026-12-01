@@ -309,6 +309,14 @@ class AudioManager:
                 cfg.tolerance_mode = str(payload["tolerance_mode"])
             if "rms_threshold" in payload:
                 cfg.rms_threshold = max(0.0005, min(0.2, float(payload["rms_threshold"])))
+            if "denoiser_enabled" in payload:
+                cfg.denoiser_enabled = bool(payload["denoiser_enabled"])
+            if "denoiser_threshold_db" in payload:
+                cfg.denoiser_threshold_db = max(3.0, min(30.0, float(payload["denoiser_threshold_db"])))
+            if "denoiser_range_db" in payload:
+                cfg.denoiser_range_db = max(10.0, min(60.0, float(payload["denoiser_range_db"])))
+            if "denoiser_reduction_db" in payload:
+                cfg.denoiser_reduction_db = max(0.0, min(60.0, float(payload["denoiser_reduction_db"])))
         return self.get_status_snapshot()
 
     def update_simulator(self, payload: Dict[str, object]) -> Dict[str, object]:
@@ -361,6 +369,10 @@ class AudioManager:
                 "detector_method": cfg.detector_method,
                 "tolerance_mode": cfg.tolerance_mode,
                 "rms_threshold": cfg.rms_threshold,
+                "denoiser_enabled": cfg.denoiser_enabled,
+                "denoiser_threshold_db": cfg.denoiser_threshold_db,
+                "denoiser_range_db": cfg.denoiser_range_db,
+                "denoiser_reduction_db": cfg.denoiser_reduction_db,
             },
             "simulator": dict(self.sim_params),
         }
