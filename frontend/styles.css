@@ -126,18 +126,19 @@ html, body {
   position: absolute; top: 0; bottom: 0; left: 50%; width: 3px;
   transform: translateX(-50%); background: var(--red);
   box-shadow: 0 0 12px rgba(255, 51, 75, 0.6);
-  transition: background 0.15s, box-shadow 0.15s;
+  transition: background 0.28s ease, box-shadow 0.28s ease;
 }
 .center-axis.in-tune { background: var(--green); box-shadow: 0 0 18px rgba(46, 229, 104, 0.85); }
 .needle-marker {
   position: absolute; top: 30px; left: 50%; transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center;
-  transition: left 0.09s ease-out; z-index: 4;
+  will-change: left; z-index: 4;
 }
 .needle-head {
   width: 34px; height: 34px; border-radius: 50%;
   background: #0c0e12; border: 3px solid #ffffff;
   box-shadow: 0 0 14px rgba(255, 255, 255, 0.3);
+  transition: border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
 }
 .needle-head.in-tune { border-color: var(--green); background: rgba(46, 229, 104, 0.2); box-shadow: 0 0 20px rgba(46, 229, 104, 0.7); }
 .needle-head.out-tune { border-color: var(--red); box-shadow: 0 0 16px rgba(255, 51, 75, 0.55); }
@@ -153,15 +154,26 @@ html, body {
 .direction-cue {
   position: absolute; top: 20px; display: flex; flex-direction: column;
   align-items: center; gap: 4px; z-index: 3;
+  opacity: 0; pointer-events: none;
+  transform: translateY(4px) scale(0.96);
+  transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.direction-cue.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
 }
 .left-cue { left: 16%; }
 .right-cue { right: 16%; }
 .center-cue {
-  left: 50%; transform: translateX(-50%); top: 80px;
+  left: 50%; top: 80px;
   flex-direction: row; gap: 8px;
   background: rgba(11, 13, 16, 0.85);
   border: 1px solid rgba(46, 229, 104, 0.45);
   padding: 5px 14px; border-radius: 999px;
+  transform: translateX(-50%) translateY(4px) scale(0.96);
+}
+.center-cue.is-visible {
+  transform: translateX(-50%) translateY(0) scale(1);
 }
 .arrow-right, .arrow-left {
   width: 0; height: 0;

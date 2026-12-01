@@ -15,6 +15,16 @@
   let webMicProcessor = null;
   let webMicBusy = false;
 
+  // Estado de suavização do ponteiro e dos avisos de direção
+  let targetNeedleCents = 0;
+  let displayNeedleCents = 0;
+  let lastNeedleTime = 0;
+  let wasNeedleSilence = true;
+  let lastNeedleStringNum = null;
+  let visualCueStatus = "silence";
+  let pendingCueStatus = "silence";
+  let pendingCueCount = 0;
+
   const FAMILIES = [
     { key: "butterworth", name: "Butterworth", cls: "tag-butt", color: "#38bdf8" },
     { key: "cheby1", name: "Chebyshev I", cls: "tag-cheby1", color: "#ffb020" },
@@ -243,17 +253,46 @@
     const isInTune = data.status === "in_tune";
     const isOut = data.status === "too_low" || data.status === "too_high";
 
-    
-    const isLow = data.status === "too_low";
-    const isHigh = data.status === "too_high";
-    const cents = isSilence ? 0 : Math.max(-50, Math.min(50, Number(data.cents) || 0));
-    $("needleMarker").style.left = `${(50 + (cents / 50) * 38).toFixed(1)}%`;
-    $("centerAxis").classList.toggle("in-tune", isInTune);
-    $("needleHead").classList.toggle("in-tune", isInTune);
-    $("needleHead").classList.toggle("out-tune", isOut);
-    $("cueLow").classList.toggle("hidden", !isLow);
-    $("cueHigh").classList.toggle("hidden", !isHigh);
-    $("cueInTune").classList.toggle("hidden", !isInTune);
+    const rawCents = isSilence ? 0 : Math.max(-50, Math.min(50, Number(data.cents) || 0));
+    if (isSilence) {
+      targetNeedleCents = 0;
+    } else if (wasNeedleSilence || lastNeedleStringNum !== str.number) {
+      targetNeedleCents = rawCents;
+    } else {
+      targetNeedleCents += 0.24 * (rawCents - targetNeedleCents);
+    }
+    wasNeedleSilence = isSilence;
+    lastNeedleStringNum = str.number;
+
+    const rawStatus = data.status || "silence";
+    if (rawStatus === visualCueStatus) {
+      pendingCueStatus = rawStatus;
+      pendingCueCount = 0;
+    } else {
+      if (rawStatus === pendingCueStatus) {
+        pendingCueCount += 1;
+      } else {
+        pendingCueStatus = rawStatus;
+        pendingCueCount = 1;
+      }
+      const neededFrames = rawStatus === "silence" ? 3 : 2;
+      if (pendingCueCount >= neededFrames) {
+        visualCueStatus = rawStatus;
+        pendingCueCount = 0;
+      }
+    }
+
+    const cueInTune = visualCueStatus === "in_tune";
+    const cueLow = visualCueStatus === "too_low";
+    const cueHigh = visualCueStatus === "too_high";
+    const cueOut = cueLow || cueHigh;
+
+    $("centerAxis").classList.toggle("in-tune", cueInTune);
+    $("needleHead").classList.toggle("in-tune", cueInTune);
+    $("needleHead").classList.toggle("out-tune", cueOut);
+    $("cueLow").classList.toggle("is-visible", cueLow);
+    $("cueHigh").classList.toggle("is-visible", cueHigh);
+    $("cueInTune").classList.toggle("is-visible", cueInTune);
     if (data.filter && data.filter.label) {
       $("meterCaption").textContent = `Agulha: ${data.filter.label}`;
     }
@@ -662,7 +701,24 @@
     };
   }
 
+  function animateNeedle(now) {
+    const dt = lastNeedleTime ? Math.min(0.05, (now - lastNeedleTime) / 1000) : 0.016;
+    lastNeedleTime = now;
+
+    const smoothSpeed = wasNeedleSilence ? 3.5 : 5.5;
+    const factor = 1 - Math.exp(-dt * smoothSpeed);
+    displayNeedleCents += (targetNeedleCents - displayNeedleCents) * factor;
+
+    const marker = $("needleMarker");
+    if (marker) {
+      const pct = 50 + (displayNeedleCents / 50) * 38;
+      marker.style.left = `${pct.toFixed(2)}%`;
+    }
+    requestAnimationFrame(animateNeedle);
+  }
+
   async function init() {
+    requestAnimationFrame(animateNeedle);
     bindEvents();
     const [pRes, dRes] = await Promise.all([
       fetch("/api/presets").then((r) => r.json()),
