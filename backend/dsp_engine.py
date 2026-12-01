@@ -17,6 +17,9 @@ Base teórica implementada (Ingle & Proakis, Caps. 7 e 8 + Hasan & Islam, 2022):
   parabólica em dB + Harmonic Product Spectrum (HPS).
 - Comparação simultânea (mesmo bloco x[n]) entre Butterworth, Chebyshev I e
   Chebyshev II + benchmark completo nas 6 cordas.
+- Denoiser de saída (spectral gate STFT, `backend/denoiser.py`) aplicado sobre
+  y[n] do filtro ativo antes da FFT: reforça a atenuação da banda de rejeição.
+  A comparação entre famílias continua medindo apenas os filtros IIR.
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ import math
 import time
 import numpy as np
 from scipy import signal
+
+from backend.denoiser import DenoiserParams, band_energy_change_db, spectral_gate
 
 
 TUNING_PRESETS: Dict[str, Dict[str, object]] = {
@@ -86,6 +91,11 @@ class DSPConfig:
     tolerance_mode: str = "hz_1_5"  # hz_1_5 (artigo ±1.5 Hz) | cents_5 (±5 cents)
     rms_threshold: float = 0.0025  # Sensibilidade amigável para microfones de notebook
     zero_pad_factor: int = 4
+    # Denoiser de saída (spectral gate sobre y[n] do filtro IIR ativo)
+    denoiser_enabled: bool = True
+    denoiser_threshold_db: float = 12.0  # δ acima do piso de ruído local
+    denoiser_range_db: float = 30.0  # R abaixo do pico do quadro
+    denoiser_reduction_db: float = 30.0  # atenuação extra nos bins reprovados
 
 
 class GuitarDSPEngine:
@@ -367,6 +377,32 @@ class GuitarDSPEngine:
             pm.append(round(float(sub_m[i_p]), 5))
         return pf, pm
 
+    # ------------------------------------------------------------------
+    # Denoiser de saída (após o filtro IIR, antes da FFT)
+    # ------------------------------------------------------------------
+
+    def _denoise(self, y: np.ndarray, fs: int) -> Tuple[np.ndarray, Dict[str, object]]:
+        c = self.config
+        params = DenoiserParams(
+            enabled=bool(c.denoiser_enabled),
+            threshold_db=float(c.denoiser_threshold_db),
+            range_db=float(c.denoiser_range_db),
+            reduction_db=float(c.denoiser_reduction_db),
+        )
+        return spectral_gate(y, fs, params)
+
+    @staticmethod
+    def _denoiser_report(
+        stats: Dict[str, object],
+        spec_pre: np.ndarray,
+        spec_post: np.ndarray,
+        freqs: np.ndarray,
+        filter_meta: Dict[str, object],
+    ) -> Dict[str, object]:
+        cutoffs = list(filter_meta.get("cutoffs_hz") or [])  # type: ignore[arg-type]
+        metrics = band_energy_change_db(spec_pre, spec_post, freqs, cutoffs)
+        return {**stats, **metrics, "stopband_hz": cutoffs[-1] if cutoffs else None}
+
     @staticmethod
     def _apply_sos(sos: Optional[np.ndarray], x: np.ndarray) -> np.ndarray:
         if sos is None:
@@ -577,7 +613,8 @@ class GuitarDSPEngine:
             None if self.config.auto_mode else self.get_string_info(self.config.target_string)
         )
         sos, filter_meta = self.design_filter_chain(target_info, fs)
-        x_filt = self._apply_sos(sos, x_raw)
+        x_iir = self._apply_sos(sos, x_raw)
+        x_filt, dn_stats = self._denoise(x_iir, fs)
 
         n = x_raw.size
         win = self._get_window(n)
@@ -585,8 +622,12 @@ class GuitarDSPEngine:
         n_fft = int(2 ** math.ceil(math.log2(n * max(1, self.config.zero_pad_factor))))
 
         spec_raw = np.abs(np.fft.rfft(x_raw * win, n=n_fft)) / win_norm
-        spec_filt = np.abs(np.fft.rfft(x_filt * win, n=n_fft)) / win_norm
+        spec_iir = np.abs(np.fft.rfft(x_iir * win, n=n_fft)) / win_norm
+        spec_filt = (
+            np.abs(np.fft.rfft(x_filt * win, n=n_fft)) / win_norm if dn_stats["enabled"] else spec_iir
+        )
         freqs = np.fft.rfftfreq(n_fft, d=1.0 / fs)
+        dn_report = self._denoiser_report(dn_stats, spec_iir, spec_filt, freqs, filter_meta)
 
         if (not self.config.auto_mode) and target_info is not None:
             f_ref_search = float(target_info["freq"])
@@ -603,6 +644,7 @@ class GuitarDSPEngine:
 
         max_plot_hz = 1000.0
         plot_freqs, plot_raw = self._downsample_spectrum(freqs, spec_raw, max_plot_hz, 200)
+        _, plot_pre = self._downsample_spectrum(freqs, spec_iir, max_plot_hz, 200)
         _, plot_filt = self._downsample_spectrum(freqs, spec_filt, max_plot_hz, 200)
         resp_freqs, resp_db = self.compute_filter_response(sos, fs, max_freq=max_plot_hz)
 
@@ -626,7 +668,8 @@ class GuitarDSPEngine:
                 "detector_method": self.config.detector_method,
                 "tolerance_mode": self.config.tolerance_mode,
                 "waveform": {"time_ms": time_ms, "raw": wave_raw, "filtered": wave_filt},
-                "spectrum": {"freqs": plot_freqs, "raw": plot_raw, "filtered": plot_filt},
+                "spectrum": {"freqs": plot_freqs, "raw": plot_raw, "pre_denoise": plot_pre, "filtered": plot_filt},
+                "denoiser": dn_report,
                 "filter_response": {"freqs": resp_freqs, "mag_db": resp_db},
                 "comparison": comparison,
             }
@@ -642,14 +685,20 @@ class GuitarDSPEngine:
                 sos_e2, meta_e2 = self.design_filter_chain(
                     active_str, fs, force_low_e2_cutoff=True
                 )
-                x_e2 = self._apply_sos(sos_e2, x_raw)
-                spec_e2 = np.abs(np.fft.rfft(x_e2 * win, n=n_fft)) / win_norm
+                x_e2_iir = self._apply_sos(sos_e2, x_raw)
+                x_e2, dn_e2 = self._denoise(x_e2_iir, fs)
+                spec_e2_iir = np.abs(np.fft.rfft(x_e2_iir * win, n=n_fft)) / win_norm
+                spec_e2 = (
+                    np.abs(np.fft.rfft(x_e2 * win, n=n_fft)) / win_norm if dn_e2["enabled"] else spec_e2_iir
+                )
                 f0_refined, _ = self._estimate_f0(spec_e2, freqs, 58.0, 115.0)
                 if f0_refined > 0:
                     f0 = f0_refined
                     filter_meta = meta_e2
                     resp_freqs, resp_db = self.compute_filter_response(sos_e2, fs, max_freq=max_plot_hz)
+                    _, plot_pre = self._downsample_spectrum(freqs, spec_e2_iir, max_plot_hz, 200)
                     _, plot_filt = self._downsample_spectrum(freqs, spec_e2, max_plot_hz, 200)
+                    dn_report = self._denoiser_report(dn_e2, spec_e2_iir, spec_e2, freqs, meta_e2)
         else:
             active_str = target_info or self.get_string_info(self.config.target_string)
 
@@ -695,7 +744,8 @@ class GuitarDSPEngine:
             "detector_method": self.config.detector_method,
             "tolerance_mode": self.config.tolerance_mode,
             "waveform": {"time_ms": time_ms, "raw": wave_raw, "filtered": wave_filt},
-            "spectrum": {"freqs": plot_freqs, "raw": plot_raw, "filtered": plot_filt},
+            "spectrum": {"freqs": plot_freqs, "raw": plot_raw, "pre_denoise": plot_pre, "filtered": plot_filt},
+            "denoiser": dn_report,
             "filter_response": {"freqs": resp_freqs, "mag_db": resp_db},
             "comparison": comparison,
         }
