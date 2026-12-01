@@ -1,29 +1,47 @@
 (() => {
   "use strict";
 
-  
+  // ------------------------------------------------------------------
+  // Estado
+  // ------------------------------------------------------------------
   let presets = {};
-  const PRESET_KEY = "standard"; 
+  let presetKey = "standard";
+  let toleranceMode = "hz_1_5";
   let currentTargetFreq = 246.94;
+  let currentString = null;
+  let lastStatus = "silence";
+  let lastRms = 0;
+  let lastZone = "idle";
+  let lastInputMode = null;
   let sweepActive = false;
   let audioCtx = null;
   let lastBenchmark = null;
+  let gaugeKey = "";
+  let dnExtraSmooth = null;
 
-  
+  // Leituras por corda da afinação atual: { [numero]: { cents, zone } }
+  let readings = {};
+
   let webMicStream = null;
   let webMicCtx = null;
   let webMicProcessor = null;
   let webMicBusy = false;
 
-  // Estado de suavização do ponteiro e dos avisos de direção
+  // Suavização da agulha e dos avisos
   let targetNeedleCents = 0;
   let displayNeedleCents = 0;
-  let lastNeedleTime = 0;
+  let lastFrameTime = 0;
   let wasNeedleSilence = true;
   let lastNeedleStringNum = null;
   let visualCueStatus = "silence";
   let pendingCueStatus = "silence";
   let pendingCueCount = 0;
+
+  const GAUGE_RANGE_CENTS = 100; // pontas do arco = semitom vizinho (como na referência)
+  const GAUGE_SPAN_DEG = 68;
+  const NEAR_MIN_CENTS = 25;
+  const ZONE_COLORS = { ok: "#2ee568", near: "#ff9a2e", far: "#ff334b", idle: "#9aa4b2" };
+  const reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   const FAMILIES = [
     { key: "butterworth", name: "Butterworth", cls: "tag-butt", color: "#38bdf8" },
@@ -40,12 +58,22 @@
     autoToggle: $("autoToggle"),
     vuFill: $("vuFill"),
     micBanner: $("micBanner"),
-    leftPegs: $("leftPegs"),
-    rightPegs: $("rightPegs"),
+    tuningChips: $("tuningChips"),
+    mainGauge: $("mainGauge"),
+    gaugePrompt: $("gaugePrompt"),
+    gaugeDetail: $("gaugeDetail"),
+    zlOk: $("zlOk"),
+    zlNear: $("zlNear"),
+    stringTanks: $("stringTanks"),
+    tabCanvas: $("tabCanvas"),
     valNote: $("valNote"),
     valStringNum: $("valStringNum"),
     valTarget: $("valTarget"),
     winnerText: $("winnerText"),
+    dnStrip: $("dnStrip"),
+    dnToggle: $("dnToggle"),
+    dnExtra: $("dnExtra"),
+    dnGated: $("dnGated"),
     simQuickbar: $("simQuickbar"),
     quickDetune: $("quickDetune"),
     quickDetuneVal: $("quickDetuneVal"),
@@ -59,6 +87,13 @@
     labRpVal: $("labRpVal"),
     labRs: $("labRs"),
     labRsVal: $("labRsVal"),
+    dnToggleLab: $("dnToggleLab"),
+    dnThr: $("dnThr"),
+    dnThrVal: $("dnThrVal"),
+    dnRange: $("dnRange"),
+    dnRangeVal: $("dnRangeVal"),
+    dnRed: $("dnRed"),
+    dnRedVal: $("dnRedVal"),
     windowType: $("windowType"),
     detectorMethod: $("detectorMethod"),
     toleranceMode: $("toleranceMode"),
@@ -77,6 +112,12 @@
     liveCompareBody: $("liveCompareBody"),
     canvasCmpResp: $("canvasCmpResp"),
     canvasCmpSpec: $("canvasCmpSpec"),
+    canvasDenoise: $("canvasDenoise"),
+    dnStopHz: $("dnStopHz"),
+    dnExtraLab: $("dnExtraLab"),
+    dnPassLab: $("dnPassLab"),
+    dnGatedLab: $("dnGatedLab"),
+    dnNoteRed: $("dnNoteRed"),
     btnRunBenchmark: $("btnRunBenchmark"),
     btnExportCsv: $("btnExportCsv"),
     benchmarkTitle: $("benchmarkTitle"),
@@ -93,7 +134,372 @@
     return res.json();
   }
 
+  // ------------------------------------------------------------------
+  // Notas, tolerância e faixas do medidor
+  // ------------------------------------------------------------------
+  const NOTE_INDEX = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const SHARP_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+  const FLAT_NAMES = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"];
 
+  function parseNote(n) {
+    const m = /^([A-G])([b#]?)(-?\d)$/.exec(String(n || ""));
+    if (!m) return null;
+    const pc = NOTE_INDEX[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
+    return { midi: (Number(m[3]) + 1) * 12 + pc, flat: m[2] === "b" };
+  }
+  function midiName(midi, flat) {
+    const pc = ((midi % 12) + 12) % 12;
+    return `${(flat ? FLAT_NAMES : SHARP_NAMES)[pc]}${Math.floor(midi / 12) - 1}`;
+  }
+  function presetUsesFlats() {
+    const p = presets[presetKey];
+    return !!(p && p.strings.some((s) => s.note.includes("b")));
+  }
+  function prettyNote(n) {
+    const p = parseNote(n);
+    return p ? midiName(p.midi, p.flat) : String(n || "—");
+  }
+  function neighborNames(note) {
+    const p = parseNote(note);
+    if (!p) return ["", ""];
+    const flat = p.flat || presetUsesFlats();
+    return [midiName(p.midi - 1, flat), midiName(p.midi + 1, flat)];
+  }
+
+  // Mesmo critério do backend: ±5 cents, ou ±1.5 Hz convertido para cents nesta corda
+  function toleranceCents(freq) {
+    if (toleranceMode === "cents_5") return 5;
+    return 1200 * Math.log2((freq + 1.5) / freq);
+  }
+  function nearCents(tol) {
+    return Math.min(90, Math.max(NEAR_MIN_CENTS, tol + 12));
+  }
+  function zoneFor(status, cents, freq) {
+    if (status === "silence") return "idle";
+    if (status === "in_tune") return "ok";
+    return Math.abs(cents) <= nearCents(toleranceCents(freq)) ? "near" : "far";
+  }
+  const clampCents = (c) => Math.max(-GAUGE_RANGE_CENTS, Math.min(GAUGE_RANGE_CENTS, Number(c) || 0));
+  const fmtSigned = (v, d = 1) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(d)}`;
+
+  // ------------------------------------------------------------------
+  // Medidor em arco (SVG) — usado no cabeçalho e nos mini-medidores por corda
+  // ------------------------------------------------------------------
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const G = { cx: 220, cy: 226, r: 178 };
+
+  function svgEl(tag, attrs, parent) {
+    const node = document.createElementNS(SVGNS, tag);
+    Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function polar(deg, r) {
+    const a = (deg * Math.PI) / 180;
+    return [G.cx + r * Math.sin(a), G.cy - r * Math.cos(a)];
+  }
+  function centsToDeg(c) {
+    return (clampCents(c) / GAUGE_RANGE_CENTS) * GAUGE_SPAN_DEG;
+  }
+  function arcPath(r, d0, d1) {
+    const [x0, y0] = polar(d0, r);
+    const [x1, y1] = polar(d1, r);
+    return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
+
+  function buildGauge(svg, { mini = false } = {}) {
+    svg.innerHTML = "";
+    const s = mini
+      ? { arc: 8, zone: 34, zoneR: G.r + 24, needle: 14, hub: 28, endLen: 40 }
+      : { arc: 2.5, zone: 15, zoneR: G.r + 11, needle: 4, hub: 13, endLen: 26 };
+
+    const near = svgEl("path", { class: "g-zone near", "stroke-width": s.zone }, svg);
+    const ok = svgEl("path", { class: "g-zone ok", "stroke-width": s.zone }, svg);
+    svgEl("path", { class: "g-arc", d: arcPath(G.r, -GAUGE_SPAN_DEG, GAUGE_SPAN_DEG), "stroke-width": s.arc }, svg);
+
+    if (!mini) {
+      for (let c = -90; c <= 90; c += 10) {
+        if (c === 0) continue;
+        const major = c % 50 === 0;
+        const [x0, y0] = polar(centsToDeg(c), G.r - 4);
+        const [x1, y1] = polar(centsToDeg(c), G.r - (major ? 16 : 10));
+        svgEl("line", { class: `g-tick${major ? " major" : ""}`, x1: x0, y1: y0, x2: x1, y2: y1, "stroke-width": major ? 2 : 1.5 }, svg);
+      }
+    }
+    [-GAUGE_SPAN_DEG, GAUGE_SPAN_DEG].forEach((d) => {
+      const [x0, y0] = polar(d, G.r);
+      const [x1, y1] = polar(d, G.r - s.endLen);
+      svgEl("line", { class: "g-end", x1: x0, y1: y0, x2: x1, y2: y1, "stroke-width": s.arc }, svg);
+    });
+
+    let noteText = null;
+    let leftText = null;
+    let rightText = null;
+    if (!mini) {
+      noteText = svgEl("text", { class: "g-note", x: G.cx, y: G.cy - G.r + 60, "font-size": 34 }, svg);
+      const [lx, ly] = polar(-GAUGE_SPAN_DEG, G.r - 58);
+      const [rx, ry] = polar(GAUGE_SPAN_DEG, G.r - 58);
+      leftText = svgEl("text", { class: "g-side", x: lx + 8, y: ly, "font-size": 19 }, svg);
+      rightText = svgEl("text", { class: "g-side", x: rx - 8, y: ry, "font-size": 19 }, svg);
+    }
+
+    const needle = svgEl("g", { class: "g-needle" }, svg);
+    svgEl("line", {
+      x1: G.cx, y1: G.cy + (mini ? 0 : 14),
+      x2: G.cx, y2: G.cy - G.r + (mini ? 22 : 12),
+      "stroke-width": s.needle,
+    }, needle);
+    svgEl("circle", { class: "g-hub", cx: G.cx, cy: G.cy, r: s.hub }, svg);
+    svgEl("circle", { class: "g-hub-inner", cx: G.cx, cy: G.cy, r: s.hub * 0.38 }, svg);
+
+    return {
+      setZones(tol, nearC) {
+        near.setAttribute("d", arcPath(s.zoneR, centsToDeg(-nearC), centsToDeg(nearC)));
+        ok.setAttribute("d", arcPath(s.zoneR, centsToDeg(-tol), centsToDeg(tol)));
+      },
+      setNeedle(cents) {
+        needle.setAttribute("transform", `rotate(${centsToDeg(cents).toFixed(2)} ${G.cx} ${G.cy})`);
+      },
+      setLabels(center, left, right) {
+        if (noteText) noteText.textContent = center;
+        if (leftText) leftText.textContent = left;
+        if (rightText) rightText.textContent = right;
+      },
+      setZone(z) {
+        svg.dataset.zone = z;
+      },
+    };
+  }
+
+  const mainGauge = buildGauge(el.mainGauge);
+  mainGauge.setZones(5, NEAR_MIN_CENTS);
+  mainGauge.setLabels("—", "", "");
+  mainGauge.setNeedle(0);
+  mainGauge.setZone("idle");
+
+  // ------------------------------------------------------------------
+  // Afinações (chips) e mini-medidores por corda
+  // ------------------------------------------------------------------
+  const tankGauges = {};
+
+  function renderTuningChips() {
+    el.tuningChips.innerHTML = "";
+    Object.entries(presets).forEach(([key, p]) => {
+      const b = document.createElement("button");
+      b.className = "tuning-chip";
+      b.dataset.key = key;
+      b.setAttribute("role", "radio");
+      const notes = [...p.strings].sort((a, z) => z.number - a.number).map((s) => s.label).join(" ");
+      b.innerHTML = `<b>${p.short_name}</b><small>${notes.replace(/b/g, "♭")}</small>`;
+      b.title = p.name;
+      b.addEventListener("click", () => setPreset(key, true));
+      el.tuningChips.appendChild(b);
+    });
+    syncTuningChips();
+  }
+
+  function syncTuningChips() {
+    el.tuningChips.querySelectorAll(".tuning-chip").forEach((b) => {
+      const on = b.dataset.key === presetKey;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", String(on));
+    });
+  }
+
+  async function setPreset(key, post) {
+    if (!presets[key]) return;
+    const changed = key !== presetKey;
+    presetKey = key;
+    if (changed) readings = {};
+    gaugeKey = "";
+    syncTuningChips();
+    renderTanks();
+    layoutTab();
+    if (post) await postJSON("/api/config", { tuning_preset: key });
+  }
+
+  function renderTanks() {
+    const preset = presets[presetKey];
+    if (!preset) return;
+    el.stringTanks.innerHTML = "";
+    Object.keys(tankGauges).forEach((k) => delete tankGauges[k]);
+
+    [...preset.strings].sort((a, z) => z.number - a.number).forEach((s) => {
+      const btn = document.createElement("button");
+      btn.className = "tank";
+      btn.dataset.zone = "idle";
+      btn.title = `Corda ${s.number} (${prettyNote(s.note)} · ${s.freq.toFixed(2)} Hz) — clique para fixar e ouvir a referência`;
+
+      const svg = document.createElementNS(SVGNS, "svg");
+      svg.setAttribute("viewBox", "0 0 440 250");
+      svg.setAttribute("class", "gauge gauge-mini");
+      svg.setAttribute("aria-hidden", "true");
+      const row = document.createElement("div");
+      row.className = "tank-row";
+      row.innerHTML = `<span class="tank-note">${prettyNote(s.note)}</span><span class="tank-num">${s.number}ª</span>`;
+      const read = document.createElement("div");
+      read.className = "tank-read";
+      read.textContent = "—";
+      btn.append(svg, row, read);
+
+      const g = buildGauge(svg, { mini: true });
+      const tol = toleranceCents(s.freq);
+      g.setZones(tol, nearCents(tol));
+      g.setNeedle(0);
+      g.setZone("idle");
+
+      btn.addEventListener("click", () => selectString(s));
+      el.stringTanks.appendChild(btn);
+      tankGauges[s.number] = { g, btn, read, s, display: 0, tolKey: toleranceMode };
+    });
+  }
+
+  function updateTanks() {
+    const activeNum = currentString ? currentString.number : null;
+    Object.values(tankGauges).forEach((t) => {
+      if (t.tolKey !== toleranceMode) {
+        const tol = toleranceCents(t.s.freq);
+        t.g.setZones(tol, nearCents(tol));
+        t.tolKey = toleranceMode;
+      }
+      const r = readings[t.s.number];
+      const zone = r ? r.zone : "idle";
+      t.btn.dataset.zone = zone;
+      t.g.setZone(zone);
+      t.btn.classList.toggle("active", t.s.number === activeNum);
+      t.read.textContent = !r ? "—" : zone === "ok" ? "✓ afinada" : `${fmtSigned(r.cents, 0)} ¢`;
+    });
+  }
+
+  async function selectString(s) {
+    el.autoToggle.checked = false;
+    currentTargetFreq = s.freq;
+    playReferenceTone(s.freq);
+    await postJSON("/api/config", { auto_mode: false, target_string: s.number });
+    await postJSON("/api/simulator", { string_number: s.number });
+  }
+
+  // ------------------------------------------------------------------
+  // Tablatura (seção inferior): cordas vibrando conforme o sinal
+  // ------------------------------------------------------------------
+  const tab = { strings: [], w: 0, h: 0, dpr: 1 };
+
+  function layoutTab() {
+    const c = el.tabCanvas;
+    const w = c.clientWidth;
+    const h = c.clientHeight;
+    if (!w || !h) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    tab.w = w;
+    tab.h = h;
+    tab.dpr = dpr;
+    const preset = presets[presetKey];
+    if (!preset) return;
+    const prev = Object.fromEntries(tab.strings.map((s) => [s.number, s]));
+    tab.strings = [...preset.strings]
+      .sort((a, z) => a.number - z.number) // 1ª (aguda) em cima, como na tablatura
+      .map((s) => ({
+        number: s.number,
+        note: s.note,
+        freq: s.freq,
+        amp: prev[s.number] ? prev[s.number].amp : 0,
+        phase: prev[s.number] ? prev[s.number].phase : s.number * 1.3,
+      }));
+  }
+
+  function drawTab(dt) {
+    if (!tab.w || !tab.strings.length) return;
+    const ctx = el.tabCanvas.getContext("2d");
+    ctx.setTransform(tab.dpr, 0, 0, tab.dpr, 0, 0);
+    ctx.clearRect(0, 0, tab.w, tab.h);
+
+    const padT = 22;
+    const padB = 22;
+    const x0 = 86;
+    const x1 = tab.w - 24;
+    const gap = (tab.h - padT - padB) / 5;
+    const yBottom = padT + gap * 5;
+
+    // Clave de tablatura
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(220, 228, 238, 0.85)";
+    ctx.font = "800 15px Inter, system-ui, sans-serif";
+    ["T", "A", "B"].forEach((ch, i) => ctx.fillText(ch, 24, padT + gap * 2.5 + (i - 1) * 19));
+
+    // Compassos, pestana e fim
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.07)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const x = x0 + ((x1 - x0) * i) / 4;
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, yBottom); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x0, padT - 1); ctx.lineTo(x0, yBottom + 1); ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x1, padT); ctx.lineTo(x1, yBottom); ctx.stroke();
+
+    const activeNum = currentString ? currentString.number : null;
+    const sounding = lastStatus !== "silence";
+
+    tab.strings.forEach((s, i) => {
+      const y = padT + gap * i;
+      const isActive = sounding && s.number === activeNum;
+      const targetAmp = isActive && !reduceMotion ? Math.min(gap * 0.42, 2.5 + Math.sqrt(lastRms) * 34) : 0;
+      const rate = targetAmp > s.amp ? 16 : 2.4; // ataque rápido, decaimento lento
+      s.amp += (targetAmp - s.amp) * (1 - Math.exp(-dt * rate));
+      s.phase += dt * 2 * Math.PI * (6 + 9 * Math.min(1.6, s.freq / 330));
+
+      const reading = readings[s.number];
+      const zone = isActive ? lastZone : reading ? reading.zone : "idle";
+      const lit = isActive || s.amp > 0.4;
+      const color = lit ? ZONE_COLORS[zone] : ZONE_COLORS.idle;
+
+      ctx.textAlign = "right";
+      ctx.fillStyle = lit ? color : "#8b96a6";
+      ctx.font = "700 12px Inter, system-ui, sans-serif";
+      ctx.fillText(prettyNote(s.note), x0 - 12, y);
+
+      ctx.beginPath();
+      const steps = 80;
+      for (let k = 0; k <= steps; k++) {
+        const u = k / steps;
+        const x = x0 + (x1 - x0) * u;
+        const dy = s.amp * (Math.sin(Math.PI * u) * Math.sin(s.phase) + 0.3 * Math.sin(2 * Math.PI * u) * Math.sin(2 * s.phase + 0.7));
+        if (k === 0) ctx.moveTo(x, y + dy); else ctx.lineTo(x, y + dy);
+      }
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = lit ? 1 : 0.55;
+      ctx.lineWidth = 1 + (s.number - 1) * 0.42;
+      if (s.amp > 0.4) { ctx.shadowColor = color; ctx.shadowBlur = 10; }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+
+      if (isActive) {
+        // "0" = corda solta na notação de tablatura
+        const fx = x0 + 34;
+        ctx.beginPath();
+        ctx.arc(fx, y, 9, 0, 2 * Math.PI);
+        ctx.fillStyle = "#0d1117";
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.font = "800 11px Inter, system-ui, sans-serif";
+        ctx.fillText("0", fx, y + 0.5);
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Microfone via WebAudio (fallback quando o PortAudio falha)
+  // ------------------------------------------------------------------
   function stopWebAudioMic() {
     if (webMicProcessor) {
       try { webMicProcessor.disconnect(); } catch (_) {}
@@ -140,9 +546,7 @@
       source.connect(webMicProcessor);
       webMicProcessor.connect(webMicCtx.destination);
 
-      el.btnModeMic.classList.add("active");
-      el.btnModeSim.classList.remove("active");
-      el.simQuickbar.classList.add("hidden");
+      syncModeButtons("webaudio");
       showBanner(`Microfone ativo via navegador (${Math.round(webMicCtx.sampleRate)} Hz)`);
       return true;
     } catch (err) {
@@ -156,7 +560,6 @@
     el.micBanner.textContent = text;
     el.micBanner.classList.remove("hidden");
   }
-
 
   function playReferenceTone(freq) {
     try {
@@ -186,45 +589,21 @@
     } catch (_) {}
   }
 
-
-  function renderPegButtons() {
-    const preset = presets[PRESET_KEY];
-    if (!preset) return;
-    el.leftPegs.innerHTML = "";
-    el.rightPegs.innerHTML = "";
-
-    const bySide = (side) =>
-      preset.strings.filter((s) => s.side === side).sort((a, b) => a.slot - b.slot);
-
-    const makeBtn = (s) => {
-      const btn = document.createElement("button");
-      btn.className = "peg-btn";
-      btn.dataset.stringNum = String(s.number);
-      btn.title = `Corda ${s.number} — clique para fixar e ouvir`;
-      btn.innerHTML = `<span class="peg-note">${s.label}</span><span class="peg-freq">${s.freq.toFixed(0)} Hz</span>`;
-      btn.addEventListener("click", async () => {
-        el.autoToggle.checked = false;
-        currentTargetFreq = s.freq;
-        await postJSON("/api/config", { auto_mode: false, target_string: s.number });
-        await postJSON("/api/simulator", { string_number: s.number });
-        playReferenceTone(s.freq);
-      });
-      return btn;
-    };
-
-    bySide("left").forEach((s) => el.leftPegs.appendChild(makeBtn(s)));
-    bySide("right").forEach((s) => el.rightPegs.appendChild(makeBtn(s)));
-  }
-
-  function updateInputModeUI(status) {
-    const isMic = status.input_mode === "microphone" || status.input_mode === "webaudio";
+  // ------------------------------------------------------------------
+  // Sincronização com o estado do servidor
+  // ------------------------------------------------------------------
+  function syncModeButtons(mode) {
+    lastInputMode = mode;
+    const isMic = mode === "microphone" || mode === "webaudio";
     el.btnModeMic.classList.toggle("active", isMic);
     el.btnModeSim.classList.toggle("active", !isMic);
     el.simQuickbar.classList.toggle("hidden", isMic);
-    el.deviceSelect.classList.toggle(
-      "hidden",
-      status.input_mode !== "microphone" || el.deviceSelect.options.length === 0
-    );
+    el.deviceSelect.classList.toggle("hidden", mode !== "microphone" || el.deviceSelect.options.length === 0);
+    if (mode === "simulator") el.micBanner.classList.add("hidden");
+  }
+
+  function updateInputModeUI(status) {
+    syncModeButtons(status.input_mode);
     if (status.device_id !== null && status.device_id !== undefined) {
       el.deviceSelect.value = String(status.device_id);
     }
@@ -232,28 +611,55 @@
       showBanner(status.mic_error);
     } else if (status.input_mode === "microphone" && status.device_name) {
       showBanner(`Microfone ativo: ${status.device_name}`);
-    } else if (status.input_mode === "simulator") {
-      el.micBanner.classList.add("hidden");
     }
   }
 
-  
+  function applyConfig(cfg) {
+    if (!cfg) return;
+    toleranceMode = cfg.tolerance_mode || toleranceMode;
+    el.autoToggle.checked = !!cfg.auto_mode;
+    el.filterMode.value = cfg.filter_mode;
+    el.butterOrder.value = String(cfg.butterworth_order);
+    el.labRp.value = String(cfg.cheby_rp_db);
+    el.labRpVal.textContent = `${Number(cfg.cheby_rp_db).toFixed(1)} dB`;
+    el.labRs.value = String(cfg.cheby_rs_db);
+    el.labRsVal.textContent = `${Number(cfg.cheby_rs_db).toFixed(0)} dB`;
+    el.windowType.value = cfg.window_type;
+    el.detectorMethod.value = cfg.detector_method;
+    el.toleranceMode.value = cfg.tolerance_mode;
+    el.notch60.checked = !!cfg.notch_60hz;
+    if ("denoiser_enabled" in cfg) {
+      el.dnToggle.checked = !!cfg.denoiser_enabled;
+      el.dnToggleLab.checked = !!cfg.denoiser_enabled;
+      el.dnThr.value = String(cfg.denoiser_threshold_db);
+      el.dnThrVal.textContent = `${Math.round(cfg.denoiser_threshold_db)} dB`;
+      el.dnRange.value = String(cfg.denoiser_range_db);
+      el.dnRangeVal.textContent = `${Math.round(cfg.denoiser_range_db)} dB`;
+      el.dnRed.value = String(cfg.denoiser_reduction_db);
+      el.dnRedVal.textContent = `${Math.round(cfg.denoiser_reduction_db)} dB`;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Afinador: medidor, mini-medidores, cartões
+  // ------------------------------------------------------------------
   function updateTunerUI(data) {
     const str = data.string || { number: 2, note: "B3", freq: 246.94 };
+    currentString = str;
     currentTargetFreq = str.freq;
+    lastStatus = data.status || "silence";
+    lastRms = Math.max(0, data.rms || 0);
+    if (data.tolerance_mode) toleranceMode = data.tolerance_mode;
 
-    const vuPct = Math.min(100, Math.round(Math.sqrt(Math.max(0, data.rms || 0) * 18) * 100));
+    const vuPct = Math.min(100, Math.round(Math.sqrt(lastRms * 18) * 100));
     el.vuFill.style.width = `${vuPct}%`;
 
-    el.valNote.textContent = str.note;
+    el.valNote.textContent = prettyNote(str.note);
     el.valStringNum.textContent = `Corda ${str.number}`;
     el.valTarget.textContent = `${Number(data.target_freq || str.freq).toFixed(2)} Hz`;
 
-    const isSilence = data.status === "silence";
-    const isInTune = data.status === "in_tune";
-    const isOut = data.status === "too_low" || data.status === "too_high";
-
-    const rawCents = isSilence ? 0 : Math.max(-50, Math.min(50, Number(data.cents) || 0));
+    const isSilence = lastStatus === "silence";
+    const rawCents = isSilence ? 0 : clampCents(data.cents);
     if (isSilence) {
       targetNeedleCents = 0;
     } else if (wasNeedleSilence || lastNeedleStringNum !== str.number) {
@@ -264,51 +670,82 @@
     wasNeedleSilence = isSilence;
     lastNeedleStringNum = str.number;
 
-    const rawStatus = data.status || "silence";
-    if (rawStatus === visualCueStatus) {
-      pendingCueStatus = rawStatus;
+    // Debounce dos avisos (evita piscar entre estados)
+    if (lastStatus === visualCueStatus) {
+      pendingCueStatus = lastStatus;
       pendingCueCount = 0;
     } else {
-      if (rawStatus === pendingCueStatus) {
-        pendingCueCount += 1;
-      } else {
-        pendingCueStatus = rawStatus;
-        pendingCueCount = 1;
-      }
-      const neededFrames = rawStatus === "silence" ? 3 : 2;
-      if (pendingCueCount >= neededFrames) {
-        visualCueStatus = rawStatus;
+      if (lastStatus === pendingCueStatus) pendingCueCount += 1;
+      else { pendingCueStatus = lastStatus; pendingCueCount = 1; }
+      if (pendingCueCount >= (lastStatus === "silence" ? 3 : 2)) {
+        visualCueStatus = lastStatus;
         pendingCueCount = 0;
       }
     }
 
-    const cueInTune = visualCueStatus === "in_tune";
-    const cueLow = visualCueStatus === "too_low";
-    const cueHigh = visualCueStatus === "too_high";
-    const cueOut = cueLow || cueHigh;
-
-    $("centerAxis").classList.toggle("in-tune", cueInTune);
-    $("needleHead").classList.toggle("in-tune", cueInTune);
-    $("needleHead").classList.toggle("out-tune", cueOut);
-    $("cueLow").classList.toggle("is-visible", cueLow);
-    $("cueHigh").classList.toggle("is-visible", cueHigh);
-    $("cueInTune").classList.toggle("is-visible", cueInTune);
-    if (data.filter && data.filter.label) {
-      $("meterCaption").textContent = `Agulha: ${data.filter.label}`;
+    // Faixas do medidor conforme corda + afinação + critério de tolerância
+    const tol = toleranceCents(str.freq);
+    const nearC = nearCents(tol);
+    const key = `${presetKey}|${str.number}|${toleranceMode}`;
+    if (key !== gaugeKey) {
+      gaugeKey = key;
+      mainGauge.setZones(tol, nearC);
+      const [left, right] = neighborNames(str.note);
+      mainGauge.setLabels(prettyNote(str.note), left, right);
+      el.zlOk.textContent = `±${tol < 10 ? tol.toFixed(1) : Math.round(tol)} ¢`;
+      el.zlNear.textContent = `±${Math.round(nearC)} ¢`;
     }
 
-    document.querySelectorAll(".peg-btn").forEach((btn) => {
-      const isThis = Number(btn.dataset.stringNum) === str.number;
-      btn.classList.toggle("active", isThis && (isInTune || isSilence));
-      btn.classList.toggle("out-tune", isThis && isOut);
-    });
-
-    for (let i = 1; i <= 6; i++) {
-      const line = $(`svgStr${i}`);
-      if (!line) continue;
-      line.classList.remove("active-ok", "active-warn");
-      if (i === str.number && !isSilence) line.classList.add(isInTune ? "active-ok" : "active-warn");
+    if (!isSilence) {
+      readings[str.number] = { cents: rawCents, zone: zoneFor(lastStatus, rawCents, str.freq) };
     }
+    lastZone = zoneFor(lastStatus, rawCents, str.freq);
+
+    const visualZone = zoneFor(visualCueStatus, targetNeedleCents, str.freq);
+    mainGauge.setZone(visualZone);
+    el.gaugePrompt.dataset.zone = visualZone;
+    const low = targetNeedleCents < 0;
+    if (visualZone === "idle") {
+      el.gaugePrompt.textContent = "Toque!";
+      el.gaugeDetail.textContent = `Alvo ${prettyNote(str.note)} · ${Number(str.freq).toFixed(2)} Hz`;
+    } else {
+      el.gaugePrompt.textContent =
+        visualZone === "ok" ? "Afinada!" :
+        visualZone === "near" ? (low ? "Quase · aperte" : "Quase · afrouxe") :
+        (low ? "Aperte a corda" : "Afrouxe a corda");
+      if (!isSilence) {
+        el.gaugeDetail.textContent =
+          `${Number(data.detected_freq).toFixed(2)} Hz · ${fmtSigned(Number(data.cents))} ¢ · alvo ${Number(data.target_freq).toFixed(2)} Hz`;
+      }
+    }
+
+    updateTanks();
+  }
+
+  function updateDenoiserUI(dn) {
+    if (!dn) return;
+    const on = !!dn.enabled;
+    const extra = dn.stopband_extra_db;
+    el.dnStrip.classList.toggle("off", !on);
+    let extraTxt = "desligado";
+    if (on && (extra === null || extra === undefined)) {
+      extraTxt = "sem filtro";
+      dnExtraSmooth = null;
+    } else if (on) {
+      dnExtraSmooth = dnExtraSmooth === null ? extra : dnExtraSmooth + 0.3 * (extra - dnExtraSmooth);
+      extraTxt = `+${dnExtraSmooth.toFixed(1)} dB`;
+    } else {
+      dnExtraSmooth = null;
+    }
+    const gatedTxt = on ? `${Number(dn.gated_pct).toFixed(0)}%` : "—";
+    el.dnExtra.textContent = extraTxt;
+    el.dnGated.textContent = gatedTxt;
+    el.dnExtraLab.textContent = extraTxt;
+    el.dnGatedLab.textContent = gatedTxt;
+    el.dnPassLab.textContent = on && dn.passband_removed_db !== null && dn.passband_removed_db !== undefined
+      ? `−${Math.max(0, dn.passband_removed_db).toFixed(2)} dB` : "—";
+    el.dnStopHz.textContent = dn.stopband_hz ? Math.round(dn.stopband_hz) : "—";
+    el.dnNoteRed.textContent = Math.round(dn.reduction_db);
   }
 
   function statusText(s) {
@@ -317,7 +754,6 @@
     if (s === "too_high") return { txt: "↑ Acima — afrouxe", cls: "warn" };
     return { txt: "Silêncio", cls: "" };
   }
-
 
   function updateFilterMeters(cmp) {
     const fams = cmp && cmp.families ? cmp.families : null;
@@ -337,7 +773,7 @@
       const needle = q("needle");
       if (has) {
         const c = Math.max(-50, Math.min(50, d.cents));
-        needle.style.left = `${50 + c}%`; // -50 cents = 0%, +50 cents = 100%
+        needle.style.left = `${50 + c}%`;
         needle.classList.remove("idle");
         const sign = d.cents >= 0 ? "+" : "";
         q("freq").textContent = `${d.detected_freq.toFixed(2)} Hz`;
@@ -368,7 +804,9 @@
       `Mais rejeição de harmônicos: <strong>${nameOf(bestFhr.key)}</strong>`;
   }
 
-  
+  // ------------------------------------------------------------------
+  // Aba Comparação: gráficos
+  // ------------------------------------------------------------------
   function drawGrid(ctx, w, h, cols = 10, rows = 4) {
     ctx.clearRect(0, 0, w, h);
     ctx.strokeStyle = "rgba(255,255,255,0.06)";
@@ -386,6 +824,8 @@
   function drawFreqAxis(ctx, w, h) {
     ctx.fillStyle = "#8b96a6";
     ctx.font = "10.5px Inter, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
     for (let f = 0; f <= 1000; f += 200) {
       ctx.fillText(`${f} Hz`, Math.min(w - 38, (f / 1000) * w + 3), h - 5);
     }
@@ -394,7 +834,6 @@
   function updateCompareView(cmp, rawSpectrum) {
     if (!cmp || !cmp.families) return;
     const fams = cmp.families;
-
 
     const withSignal = FAMILIES.filter(({ key }) => fams[key] && fams[key].detected_freq > 0);
     const bestKey = withSignal.length
@@ -438,6 +877,7 @@
     ctxR.setLineDash([]);
     ctxR.fillStyle = "rgba(255,255,255,0.5)";
     ctxR.font = "10.5px Inter, sans-serif";
+    ctxR.textAlign = "left";
     ctxR.fillText("−3 dB", wR - 40, y3 - 4);
 
     FAMILIES.forEach(({ key, color }) => {
@@ -454,7 +894,6 @@
     });
     drawFreqAxis(ctxR, wR, hR);
 
-   
     const cS = el.canvasCmpSpec;
     const ctxS = cS.getContext("2d");
     const wS = cS.width, hS = cS.height, plotHS = hS - padB;
@@ -497,13 +936,69 @@
     drawFreqAxis(ctxS, wS, hS);
   }
 
+  // Espectro em dB: saída do IIR × saída do denoiser, com a banda de rejeição sombreada
+  function drawDenoiseChart(spec, dn) {
+    const c = el.canvasDenoise;
+    if (!c || !spec || !spec.freqs || !spec.filtered) return;
+    const ctx = c.getContext("2d");
+    const w = c.width, h = c.height, padB = 20, plotH = h - padB;
+    const maxF = 1000.0;
+    drawGrid(ctx, w, plotH, 10, 5);
+
+    const pre = spec.pre_denoise || spec.filtered;
+    const toDb = (v) => 20 * Math.log10(Math.max(1e-7, v));
+    const top = Math.max(...pre.map(toDb), -60) + 6;
+    const span = 100;
+    const dbToY = (db) => ((top - Math.max(top - span, db)) / span) * (plotH - 6) + 3;
+    const xOf = (f) => (f / maxF) * w;
+
+    if (dn && dn.stopband_hz) {
+      const xs = xOf(dn.stopband_hz);
+      ctx.fillStyle = "rgba(255, 51, 75, 0.07)";
+      ctx.fillRect(xs, 0, w - xs, plotH);
+      ctx.strokeStyle = "rgba(255, 51, 75, 0.45)";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(xs, 0); ctx.lineTo(xs, plotH); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(255, 120, 135, 0.85)";
+      ctx.font = "600 10.5px Inter, sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText("banda de rejeição", xs + 6, 6);
+    }
+
+    const plot = (arr, stroke, width, fill) => {
+      ctx.beginPath();
+      for (let i = 0; i < spec.freqs.length && i < arr.length; i++) {
+        const x = xOf(spec.freqs[i]);
+        const y = dbToY(toDb(arr[i]));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      ctx.stroke();
+      if (fill) {
+        ctx.lineTo(w, plotH); ctx.lineTo(0, plotH); ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+    };
+    plot(pre, "rgba(154, 164, 178, 0.85)", 1.4, "rgba(154, 164, 178, 0.06)");
+    if (dn && dn.enabled) plot(spec.filtered, "#2ee568", 1.8, null);
+
+    ctx.fillStyle = "#8b96a6";
+    ctx.font = "10.5px Inter, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    [0, 40, 80].forEach((d) => ctx.fillText(d === 0 ? "0 dB" : `−${d}`, 4, dbToY(top - 6 - d)));
+    drawFreqAxis(ctx, w, h);
+  }
 
   function renderBenchmark(bm) {
     lastBenchmark = bm;
     el.btnExportCsv.disabled = false;
     el.benchmarkTitle.textContent =
       `Teste nas 6 cordas (N=${bm.order}, Rp=${bm.cheby_rp_db} dB, Rs=${bm.cheby_rs_db} dB, janela ${bm.window_type})`;
-
 
     const s = bm.summary;
     const stats = FAMILIES.map(({ key, name }) => ({
@@ -562,8 +1057,10 @@
     URL.revokeObjectURL(url);
   }
 
+  // ------------------------------------------------------------------
+  // Eventos
+  // ------------------------------------------------------------------
   function bindEvents() {
-    // Troca de abas
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
@@ -571,8 +1068,11 @@
         btn.classList.add("active");
         const target = $(btn.dataset.view);
         if (target) target.classList.add("active");
+        if (btn.dataset.view === "viewTuner") layoutTab();
       });
     });
+
+    window.addEventListener("resize", layoutTab);
 
     el.autoToggle.addEventListener("change", () =>
       postJSON("/api/config", { auto_mode: el.autoToggle.checked })
@@ -605,7 +1105,6 @@
       if (res.status) updateInputModeUI(res.status);
     });
 
-    
     const setDetune = async (val) => {
       const v = Number(val);
       const txt = `${v >= 0 ? "+" : ""}${v} cents`;
@@ -627,7 +1126,6 @@
     });
     el.btnPlayRef.addEventListener("click", () => playReferenceTone(currentTargetFreq));
 
-   
     el.filterMode.addEventListener("change", () =>
       postJSON("/api/config", { filter_mode: el.filterMode.value })
     );
@@ -645,16 +1143,36 @@
       postJSON("/api/config", { cheby_rs_db: v });
     });
 
-  
+    // Denoiser de saída (os dois interruptores ficam sincronizados)
+    const setDenoiser = (on) => {
+      el.dnToggle.checked = on;
+      el.dnToggleLab.checked = on;
+      postJSON("/api/config", { denoiser_enabled: on });
+    };
+    el.dnToggle.addEventListener("change", () => setDenoiser(el.dnToggle.checked));
+    el.dnToggleLab.addEventListener("change", () => setDenoiser(el.dnToggleLab.checked));
+    const cfgSlider = (input, label, field) => {
+      input.addEventListener("input", () => {
+        const v = Number(input.value);
+        label.textContent = `${v} dB`;
+        postJSON("/api/config", { [field]: v });
+      });
+    };
+    cfgSlider(el.dnThr, el.dnThrVal, "denoiser_threshold_db");
+    cfgSlider(el.dnRange, el.dnRangeVal, "denoiser_range_db");
+    cfgSlider(el.dnRed, el.dnRedVal, "denoiser_reduction_db");
+
     el.windowType.addEventListener("change", () =>
       postJSON("/api/config", { window_type: el.windowType.value })
     );
     el.detectorMethod.addEventListener("change", () =>
       postJSON("/api/config", { detector_method: el.detectorMethod.value })
     );
-    el.toleranceMode.addEventListener("change", () =>
-      postJSON("/api/config", { tolerance_mode: el.toleranceMode.value })
-    );
+    el.toleranceMode.addEventListener("change", () => {
+      toleranceMode = el.toleranceMode.value;
+      gaugeKey = "";
+      postJSON("/api/config", { tolerance_mode: el.toleranceMode.value });
+    });
     el.notch60.addEventListener("change", () =>
       postJSON("/api/config", { notch_60hz: el.notch60.checked })
     );
@@ -670,7 +1188,6 @@
     simSlider(el.labNoise, el.labNoiseVal, (v) => v.toFixed(3), "noise_level");
     simSlider(el.labHum, el.labHumVal, (v) => v.toFixed(2), "hum_60hz");
 
-  
     el.btnRunBenchmark.addEventListener("click", async () => {
       el.btnRunBenchmark.disabled = true;
       el.btnRunBenchmark.textContent = "Executando...";
@@ -690,10 +1207,13 @@
     es.onmessage = (evt) => {
       try {
         const data = JSON.parse(evt.data);
+        if (data.input_mode && data.input_mode !== lastInputMode) syncModeButtons(data.input_mode);
         updateTunerUI(data);
         updateFilterMeters(data.comparison);
+        updateDenoiserUI(data.denoiser);
         if ($("viewCompare").classList.contains("active")) {
           updateCompareView(data.comparison, data.spectrum);
+          drawDenoiseChart(data.spectrum, data.denoiser);
         }
       } catch (err) {
         console.error("Erro ao processar quadro APS:", err);
@@ -701,33 +1221,37 @@
     };
   }
 
-  function animateNeedle(now) {
-    const dt = lastNeedleTime ? Math.min(0.05, (now - lastNeedleTime) / 1000) : 0.016;
-    lastNeedleTime = now;
+  // Um único laço de animação: agulha principal, mini-medidores e tablatura
+  function frame(now) {
+    const dt = lastFrameTime ? Math.min(0.05, (now - lastFrameTime) / 1000) : 0.016;
+    lastFrameTime = now;
 
-    const smoothSpeed = wasNeedleSilence ? 3.5 : 5.5;
-    const factor = 1 - Math.exp(-dt * smoothSpeed);
-    displayNeedleCents += (targetNeedleCents - displayNeedleCents) * factor;
+    const speed = wasNeedleSilence ? 3.5 : 5.5;
+    displayNeedleCents += (targetNeedleCents - displayNeedleCents) * (1 - Math.exp(-dt * speed));
+    mainGauge.setNeedle(displayNeedleCents);
 
-    const marker = $("needleMarker");
-    if (marker) {
-      const pct = 50 + (displayNeedleCents / 50) * 38;
-      marker.style.left = `${pct.toFixed(2)}%`;
-    }
-    requestAnimationFrame(animateNeedle);
+    Object.values(tankGauges).forEach((t) => {
+      const r = readings[t.s.number];
+      const target = r ? r.cents : 0;
+      t.display += (target - t.display) * (1 - Math.exp(-dt * 6));
+      t.g.setNeedle(t.display);
+    });
+
+    if ($("viewTuner").classList.contains("active")) drawTab(dt);
+    requestAnimationFrame(frame);
   }
 
   async function init() {
-    requestAnimationFrame(animateNeedle);
     bindEvents();
     const [pRes, dRes] = await Promise.all([
       fetch("/api/presets").then((r) => r.json()),
       fetch("/api/devices").then((r) => r.json()),
     ]);
     presets = pRes;
-    renderPegButtons();
-  
-    postJSON("/api/config", { tuning_preset: PRESET_KEY }).catch(() => {});
+    const cfg = dRes.status && dRes.status.config;
+    applyConfig(cfg);
+    renderTuningChips();
+    await setPreset(cfg && presets[cfg.tuning_preset] ? cfg.tuning_preset : "standard", false);
 
     if (Array.isArray(dRes.devices)) {
       el.deviceSelect.innerHTML = "";
@@ -739,6 +1263,7 @@
       });
     }
     if (dRes.status) updateInputModeUI(dRes.status);
+    requestAnimationFrame(frame);
     startStream();
   }
 
