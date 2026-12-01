@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="app-shell">
-  
+
     <header class="topbar">
       <div class="topbar-left">
         <div class="source-switch" role="group" aria-label="Fonte de áudio">
@@ -39,43 +39,35 @@
     <div id="micBanner" class="mic-banner hidden"></div>
 
     <main class="main-content">
-   
+
       <section id="viewTuner" class="view active">
-        <div class="tuner-stage">
-          <!-- Medidor principal (agulha + avisos de afinação) -->
-          <div class="meter-panel" id="meterPanel">
-            <div class="meter-grid"></div>
-            <div class="center-axis" id="centerAxis"></div>
 
-            <div class="direction-cue left-cue" id="cueLow">
-              <div class="arrow-right"></div>
-              <div class="cue-title">Abaixo</div>
-              <div class="cue-sub">Aperte a corda</div>
+        <!-- ===== SEÇÃO SUPERIOR: fundo + cabeçalho com o medidor em arco ===== -->
+        <div class="hero">
+          <div class="hero-inner">
+            <div class="tuning-bar">
+              <span class="eyebrow">Afinação</span>
+              <div class="tuning-chips" id="tuningChips" role="radiogroup" aria-label="Afinação"></div>
             </div>
 
-            <div class="direction-cue right-cue" id="cueHigh">
-              <div class="arrow-left"></div>
-              <div class="cue-title">Acima</div>
-              <div class="cue-sub">Afrouxe a corda</div>
+            <div class="gauge-block">
+              <svg id="mainGauge" class="gauge gauge-main" viewBox="0 0 440 250" role="img" aria-label="Medidor de afinação"></svg>
+              <div class="gauge-prompt" id="gaugePrompt" aria-live="polite">Toque!</div>
+              <div class="gauge-detail" id="gaugeDetail">Toque uma corda solta</div>
             </div>
 
-            <div class="direction-cue center-cue" id="cueInTune">
-              <div class="check-badge">✓</div>
-              <div class="cue-title ok">Afinada!</div>
-              <div class="cue-sub">Dentro da tolerância</div>
+            <div class="zone-legend" aria-label="Faixas do medidor">
+              <span class="zl ok"><i></i>Afinada <b id="zlOk">±5 ¢</b></span>
+              <span class="zl near"><i></i>Quase <b id="zlNear">±25 ¢</b></span>
+              <span class="zl far"><i></i>Longe</span>
             </div>
 
-            <div class="needle-marker" id="needleMarker">
-              <div class="needle-head" id="needleHead"></div>
-              <div class="needle-tip"></div>
-            </div>
-
-            <span class="flat-mark">♭</span>
-            <span class="sharp-mark">♯</span>
-            <span class="meter-caption" id="meterCaption">Agulha: Butterworth</span>
+            <div class="tanks" id="stringTanks" aria-label="Quão perto cada corda está de afinar"></div>
           </div>
+        </div>
 
-          
+        <!-- ===== SEÇÃO CENTRAL: detalhes ===== -->
+        <div class="tuner-stage">
           <div class="string-header">
             <div class="sh-block">
               <span class="metric-label">Corda ativa</span>
@@ -94,80 +86,6 @@
             </div>
           </div>
 
-         
-          <div class="headstock-zone">
-            <div class="peg-column left-col" id="leftPegs"></div>
-
-            <div class="headstock-svg-wrap">
-              <svg viewBox="0 0 260 320" class="headstock-svg" aria-label="Headstock do violão">
-                <defs>
-                  <linearGradient id="woodGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stop-color="#5d2d16" />
-                    <stop offset="25%" stop-color="#874520" />
-                    <stop offset="50%" stop-color="#9e5428" />
-                    <stop offset="75%" stop-color="#7c3e1d" />
-                    <stop offset="100%" stop-color="#4e2310" />
-                  </linearGradient>
-                  <linearGradient id="pegMetal" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stop-color="#d6dbe2" />
-                    <stop offset="50%" stop-color="#7b838e" />
-                    <stop offset="100%" stop-color="#3a4048" />
-                  </linearGradient>
-                  <linearGradient id="fretboardGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stop-color="#221712" />
-                    <stop offset="50%" stop-color="#38251c" />
-                    <stop offset="100%" stop-color="#1e140f" />
-                  </linearGradient>
-                </defs>
-
-                <g>
-                  <rect x="24" y="64" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
-                  <rect x="54" y="72" width="16" height="8" fill="#9da5b0" />
-                  <rect x="28" y="130" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
-                  <rect x="58" y="138" width="16" height="8" fill="#9da5b0" />
-                  <rect x="32" y="196" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
-                  <rect x="62" y="204" width="16" height="8" fill="#9da5b0" />
-                </g>
-                <g>
-                  <rect x="204" y="64" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
-                  <rect x="190" y="72" width="16" height="8" fill="#9da5b0" />
-                  <rect x="200" y="130" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
-                  <rect x="186" y="138" width="16" height="8" fill="#9da5b0" />
-                  <rect x="196" y="196" width="32" height="24" rx="5" fill="url(#pegMetal)" stroke="#23272e" stroke-width="1.5" />
-                  <rect x="182" y="204" width="16" height="8" fill="#9da5b0" />
-                </g>
-
-                <path d="M 130 14 C 158 14, 178 36, 198 38 L 184 260 L 172 276 L 88 276 L 76 260 L 62 38 C 82 36, 102 14, 130 14 Z"
-                      fill="url(#woodGrad)" stroke="#ead8c0" stroke-width="3" />
-                <path d="M 130 22 C 154 22, 172 41, 189 44 L 177 254 L 83 254 L 71 44 C 88 41, 106 22, 130 22 Z"
-                      fill="none" stroke="rgba(255,235,205,0.22)" stroke-width="1.2" />
-                <path d="M 130 202 C 144 202, 151 224, 151 262 L 109 262 C 109 224, 116 202, 130 202 Z"
-                      fill="#181210" stroke="#3b2c25" stroke-width="1.5" />
-
-                <rect x="86" y="266" width="88" height="10" rx="2" fill="#e9e0d0" stroke="#a69a88" stroke-width="1" />
-                <rect x="88" y="276" width="84" height="44" fill="url(#fretboardGrad)" />
-                <line x1="88" y1="306" x2="172" y2="306" stroke="#b9c0c9" stroke-width="2.2" />
-
-                <circle cx="92" cy="76" r="8" fill="#cfd5dd" stroke="#4c535e" stroke-width="2" />
-                <circle cx="92" cy="142" r="8" fill="#cfd5dd" stroke="#4c535e" stroke-width="2" />
-                <circle cx="92" cy="208" r="8" fill="#cfd5dd" stroke="#4c535e" stroke-width="2" />
-                <circle cx="168" cy="76" r="8" fill="#cfd5dd" stroke="#4c535e" stroke-width="2" />
-                <circle cx="168" cy="142" r="8" fill="#cfd5dd" stroke="#4c535e" stroke-width="2" />
-                <circle cx="168" cy="208" r="8" fill="#cfd5dd" stroke="#4c535e" stroke-width="2" />
-
-                <line id="svgStr6" class="guitar-string" x1="92" y1="208" x2="98" y2="320" stroke-width="2.6" />
-                <line id="svgStr5" class="guitar-string" x1="92" y1="142" x2="111" y2="320" stroke-width="2.2" />
-                <line id="svgStr4" class="guitar-string" x1="92" y1="76"  x2="124" y2="320" stroke-width="1.9" />
-                <line id="svgStr3" class="guitar-string" x1="168" y1="76"  x2="136" y2="320" stroke-width="1.6" />
-                <line id="svgStr2" class="guitar-string" x1="168" y1="142" x2="149" y2="320" stroke-width="1.35" />
-                <line id="svgStr1" class="guitar-string" x1="168" y1="208" x2="162" y2="320" stroke-width="1.15" />
-              </svg>
-            </div>
-
-            <div class="peg-column right-col" id="rightPegs"></div>
-          </div>
-
-        
           <div class="filter-meters">
             <div class="fmeter" id="fm-butterworth" style="--fam: var(--cyan)">
               <div class="fmeter-head">
@@ -227,7 +145,22 @@
             </div>
           </div>
 
-          <!-- Controle rápido do simulador -->
+          <!-- Denoiser de saída (estágio auxiliar, após o filtro ativo) -->
+          <div class="dn-strip" id="dnStrip">
+            <label class="switch" for="dnToggle" title="Ligar/desligar o denoiser de saída">
+              <input type="checkbox" id="dnToggle" checked />
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+            <div class="dn-text">
+              <strong>Denoiser de saída</strong>
+              <span>Spectral gate aplicado depois do filtro: reforça a atenuação da banda de rejeição e limpa o ruído entre harmônicos.</span>
+            </div>
+            <div class="dn-metrics">
+              <div><span>Rejeição extra</span><strong id="dnExtra">—</strong></div>
+              <div><span>Bins atenuados</span><strong id="dnGated">—</strong></div>
+            </div>
+          </div>
+
           <div class="sim-quickbar" id="simQuickbar">
             <div class="sim-quick-title">Simulador ativo (corda sintética, sem microfone)</div>
             <div class="sim-quick-controls">
@@ -241,12 +174,19 @@
             </div>
           </div>
         </div>
+
+        <!-- ===== SEÇÃO INFERIOR: tablatura com as cordas vibrando ===== -->
+        <div class="tab-panel">
+          <div class="tab-head">
+            <span>Tablatura · cordas soltas</span>
+            <span class="tab-hint">A corda tocada vibra conforme o nível do sinal; a cor segue a faixa do medidor</span>
+          </div>
+          <canvas id="tabCanvas" aria-label="Tablatura com as seis cordas do violão"></canvas>
+        </div>
       </section>
 
-     
       <section id="viewCompare" class="view">
         <div class="compare-layout">
-          <!-- Controles -->
           <aside class="side-controls">
             <h3>Parâmetros dos filtros</h3>
 
@@ -276,6 +216,26 @@
             <div class="ctrl-group">
               <label>Atenuação Chebyshev II (Rs): <strong id="labRsVal">40 dB</strong></label>
               <input type="range" id="labRs" min="20" max="60" step="2" value="40" />
+            </div>
+
+            <div class="ctrl-section">
+              <h3 class="dn-title">Denoiser de saída</h3>
+              <label class="checkbox-row">
+                <input type="checkbox" id="dnToggleLab" checked />
+                <span>Ativo (depois do filtro)</span>
+              </label>
+              <div class="ctrl-group">
+                <label>Limiar acima do piso (δ): <strong id="dnThrVal">12 dB</strong></label>
+                <input type="range" id="dnThr" min="3" max="30" step="1" value="12" />
+              </div>
+              <div class="ctrl-group">
+                <label>Faixa dinâmica (R): <strong id="dnRangeVal">30 dB</strong></label>
+                <input type="range" id="dnRange" min="10" max="60" step="1" value="30" />
+              </div>
+              <div class="ctrl-group">
+                <label>Redução aplicada: <strong id="dnRedVal">30 dB</strong></label>
+                <input type="range" id="dnRed" min="0" max="60" step="1" value="30" />
+              </div>
             </div>
 
             <details class="advanced">
@@ -336,7 +296,6 @@
             </details>
           </aside>
 
-         
           <div class="compare-main">
             <div class="chart-card">
               <div class="chart-header">
@@ -387,6 +346,31 @@
               </div>
             </div>
 
+            <!-- Denoiser de saída: estágio auxiliar (não é o foco da comparação) -->
+            <div class="chart-card dn-card">
+              <div class="chart-header">
+                <span>Denoiser de saída: espectro antes × depois (dB)</span>
+                <span class="legend">
+                  <i class="dot pre"></i>Saída do filtro IIR
+                  <i class="dot post"></i>Saída do denoiser
+                </span>
+              </div>
+              <div class="dn-card-body">
+                <canvas id="canvasDenoise" width="760" height="230"></canvas>
+                <div class="dn-side">
+                  <div class="dn-kpi"><span>Rejeição extra (f &gt; <b id="dnStopHz">500</b> Hz)</span><strong id="dnExtraLab">—</strong></div>
+                  <div class="dn-kpi"><span>Removido na banda passante</span><strong id="dnPassLab">—</strong></div>
+                  <div class="dn-kpi"><span>Bins atenuados</span><strong id="dnGatedLab">—</strong></div>
+                  <p class="dn-note">
+                    O filtro IIR define a banda de rejeição; o denoiser atua <b>depois</b> dele. Em cada quadro STFT,
+                    atenua em mais <b id="dnNoteRed">30</b> dB o que ficou abaixo do limiar (piso de ruído + δ, ou pico − R).
+                    Onde o IIR já levou o sinal abaixo do limiar, a rejeição passa a ≈ A<sub>IIR</sub> + redução;
+                    resíduos que o filtro deixou acima continuam passando. As métricas acima medem só o IIR.
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div class="chart-card" id="benchmarkCard">
               <div class="chart-header">
                 <span id="benchmarkTitle">Teste nas 6 cordas (sinal sintético com ruído e harmônicos iguais para os 3)</span>
@@ -419,7 +403,6 @@
       </section>
     </main>
 
-  
     <nav class="bottom-nav" aria-label="Navegação principal">
       <button class="nav-btn active" data-view="viewTuner">
         <span class="nav-icon">◎</span>
