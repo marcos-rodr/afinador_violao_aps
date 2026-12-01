@@ -91,7 +91,7 @@ def create_app(start_in_simulator: bool = False) -> FastAPI:
         sample_rate = int(payload.get("sample_rate", 48000))
         if len(samples) < 256:
             return JSONResponse({"ok": False, "error": "Bloco PCM insuficiente"}, status_code=400)
-        analysis = manager.push_external_pcm(samples, sample_rate)
+        analysis = await asyncio.to_thread(manager.push_external_pcm, samples, sample_rate)
         return JSONResponse({"ok": True, "analysis": analysis})
 
     @app.post("/api/simulator")
@@ -112,7 +112,8 @@ def create_app(start_in_simulator: bool = False) -> FastAPI:
             while True:
                 if await request.is_disconnected():
                     break
-                data = manager.get_latest_analysis()
+                # IIR ×4 + denoiser STFT ≈ 15 ms por quadro: roda fora do event loop
+                data = await asyncio.to_thread(manager.get_latest_analysis)
                 yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
                 await asyncio.sleep(0.08)
 
