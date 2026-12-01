@@ -25,9 +25,10 @@ flowchart LR
 | :--- | :--- |
 | [`main.py`](../main.py) | Seleciona porta livre (`8765` por padrão), inicia `uvicorn.Server` em thread daemon, aguarda disponibilidade TCP e abre janela PyWebView (`1180x800`) com fallback para `--app` em navegadores Chromium/Edge/Brave ou `webbrowser.open`. |
 | [`backend/dsp_engine.py`](../backend/dsp_engine.py) | Implementa `DSPConfig`, `GuitarDSPEngine` e `synthesize_guitar_note`. Realiza projeto IIR em SOS, filtragem fase zero, FFT com zero-padding, interpolação parabólica, HPS, cálculo de FHR e comparação/benchmark simultâneo. |
+| [`backend/denoiser.py`](../backend/denoiser.py) | Denoiser de saída (*spectral gate* STFT) aplicado sobre `y[n]` do filtro IIR ativo, antes da FFT. Reforça a atenuação da banda de rejeição e remove o ruído entre harmônicos (ver seção 2.4). |
 | [`backend/audio_manager.py`](../backend/audio_manager.py) | Gerencia o buffer circular (`8192` amostras), enumeração e priorização de entradas PortAudio (`pipewire` > `pulse` > `default` > `dmic` > padrão > `hw:0,0`), fallback WebAudio PCM e parâmetros do simulador. |
 | [`backend/server.py`](../backend/server.py) | Expõe rotas REST e stream SSE (`/api/stream` com intervalo de `80 ms`), além de resolver caminhos estáticos tanto em execução local quanto empacotada via PyInstaller (`sys._MEIPASS`). |
-| [`frontend/app.js`](../frontend/app.js) | Consome `/api/stream` via `EventSource`, atualiza o medidor/headstock SVG, desenha gráficos em Canvas 2D e gerencia captura Web Audio API (`createScriptProcessor(4096, 1, 1)`) quando necessário. |
+| [`frontend/app.js`](../frontend/app.js) | Consome `/api/stream` via `EventSource`, atualiza o medidor em arco (SVG, com faixas afinada/quase/longe por corda e por afinação), os mini-medidores por corda e a tablatura animada em Canvas, desenha gráficos em Canvas 2D e gerencia captura Web Audio API (`createScriptProcessor(4096, 1, 1)`) quando necessário. |
 
 ---
 
@@ -52,6 +53,10 @@ flowchart LR
 | `tolerance_mode` | `"hz_1_5"` | `"hz_1_5"`, `"cents_5"` | Critério de corda afinada (`|Δf| <= 1.5 Hz` ou `|Δcents| <= 5.0`). |
 | `rms_threshold` | `0.0025` | `0.0005..0.2` | Limiar RMS abaixo do qual o sinal é classificado como `silence`. |
 | `zero_pad_factor` | `4` | `int >= 1` | Fator de *zero-padding* aplicado ao tamanho `N` do bloco na `rfft`. |
+| `denoiser_enabled` | `True` | `bool` | Liga o denoiser de saída (seção 2.4). |
+| `denoiser_threshold_db` | `12.0` | `3..30` dB | δ: margem acima do piso de ruído local. |
+| `denoiser_range_db` | `30.0` | `10..60` dB | R: o que estiver mais de R dB abaixo do pico do quadro é tratado como indesejado. |
+| `denoiser_reduction_db` | `30.0` | `0..60` dB | Atenuação extra aplicada aos bins abaixo do limiar. |
 
 ### 2.2 Projeto dos Filtros IIR e Compensação Chebyshev II
 
@@ -72,6 +77,31 @@ Todos os filtros são projetados com `scipy.signal` no formato `output="sos"` e 
   - `percent_error = |f0 - f_ref| / f_ref * 100`
   - `cents = 1200 * log2(f0 / f_ref)`
   - `fhr_db = 10 * log10(sum(|Y(f)|^2 em [f0 - 8 Hz, f0 + 8 Hz]) / sum(|Y(f)|^2 em [1.5·f0, 1200 Hz]))`
+
+### 2.4 Denoiser de Saída (*spectral gate*)
+
+Estágio auxiliar colocado **na saída do filtro**, antes da janela e da FFT:
+
+```
+x[n] → HPF 50 Hz → IIR (Butterworth | Chebyshev I | Chebyshev II) → y[n] → Denoiser → y_d[n] → w[n] → FFT → HPS → f0
+```
+
+1. `Y(m, k) = STFT{y[n]}` com Hann de ~93 ms (`4096` amostras a 44.1/48 kHz) e 75 % de sobreposição (COLA: com ganho 1 a ISTFT reconstrói `y[n]`).
+2. Piso de ruído local `N(m, k)`: percentil 20 de `|Y|` numa vizinhança de ±100 Hz.
+3. Limiar `T = max(N + δ, pico_do_quadro − R)` (dB). Bins abaixo de `T` recebem ganho suave até `−reduction_db` (sigmoide de 2 dB, suavizada em 3 bins); `y_d = ISTFT{G · Y}`.
+
+**Relação com o filtro IIR (resumo):** o IIR define a banda de rejeição com atenuação finita `A_IIR(f)`; o denoiser não tem `H(e^{jω})` fixo — é um ganho adaptativo, não linear. O que o IIR já empurrou abaixo do limiar recebe mais `reduction_db`, então a rejeição efetiva passa a `≈ A_IIR(f) + reduction_db` nesses pontos. Resíduos fortes que o IIR deixou acima do limiar continuam passando: o denoiser **reforça** um bom filtro, mas não o substitui. Por isso `compare_families` e o benchmark continuam medindo **só os filtros IIR**.
+
+Métricas publicadas em `analysis.denoiser` (medidas nos espectros reais antes/depois):
+
+| Campo | Significado |
+| :--- | :--- |
+| `stopband_extra_db` | `10·log10(E(f > f_corte) antes / depois)` — atenuação extra na banda de rejeição superior (`null` em *bypass*). |
+| `passband_removed_db` | Energia removida dentro da banda passante (ruído entre harmônicos). |
+| `gated_pct` | % dos bins tempo-frequência em 0–1 kHz atenuados em mais de 3 dB. |
+| `stopband_hz` | Frequência de corte usada como início da banda de rejeição. |
+
+Exemplo (simulador padrão, 6 cordas, ruído 0.035 + tom espúrio de 740 Hz, N = 4): atenuação extra média de ≈ +29 dB após Chebyshev II, ≈ +12 dB após Chebyshev I e ≈ +5 dB após Butterworth — neste último, o tom de 740 Hz fica só ≈ 27 dB abaixo da fundamental (acima de `R = 30 dB`) e atravessa o denoiser. O payload também inclui `spectrum.pre_denoise` (saída do IIR) ao lado de `spectrum.filtered` (saída do denoiser).
 
 ---
 
@@ -94,8 +124,8 @@ Todos os filtros são projetados com `scipy.signal` no formato `output="sos"` e 
 | `GET` | `/api/presets` | Retorna o dicionário `TUNING_PRESETS`. |
 | `GET` | `/api/devices` | Lista dispositivos de entrada PortAudio (`devices`) e estado atual (`status`). |
 | `GET` | `/api/state` | Retorna snapshot de configuração (`status`) e última análise (`analysis`). |
-| `GET` | `/api/stream` | Stream **Server-Sent Events (`text/event-stream`)** emitindo o resultado completo de `get_latest_analysis()` a cada `80 ms`. |
-| `POST` | `/api/config` | Atualiza parâmetros de `DSPConfig` (`tuning_preset`, `auto_mode`, `target_string`, `filter_family`, `filter_mode`, `butterworth_order`, `cheby_rp_db`, `cheby_rs_db`, `notch_60hz`, `window_type`, `detector_method`, `tolerance_mode`, `rms_threshold`). |
+| `GET` | `/api/stream` | Stream **Server-Sent Events (`text/event-stream`)** emitindo o resultado completo de `get_latest_analysis()` a cada `80 ms` (a análise roda em `asyncio.to_thread`, fora do event loop). |
+| `POST` | `/api/config` | Atualiza parâmetros de `DSPConfig` (`tuning_preset`, `auto_mode`, `target_string`, `filter_family`, `filter_mode`, `butterworth_order`, `cheby_rp_db`, `cheby_rs_db`, `notch_60hz`, `window_type`, `detector_method`, `tolerance_mode`, `rms_threshold`, `denoiser_enabled`, `denoiser_threshold_db`, `denoiser_range_db`, `denoiser_reduction_db`). |
 | `POST` | `/api/input_mode` | Alterna `mode` entre `"microphone"`, `"webaudio"` e `"simulator"`, aceitando `device_id` opcional. |
 | `POST` | `/api/analyze_pcm` | Recebe `{ "samples": float[], "sample_rate": int }` (mínimo `256` amostras) do fallback WebAudio e retorna a análise completa. |
 | `POST` | `/api/simulator` | Atualiza `sim_params` (`active`, `string_number`, `detune_cents`, `harmonic_boost`, `noise_level`, `hum_60hz`, `spurious_740hz`, `sweep_enabled`). |
